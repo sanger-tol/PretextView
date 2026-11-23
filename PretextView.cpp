@@ -15811,14 +15811,14 @@ MainArgs
 
                     nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30.0f, 2);
                     nk_label(NK_Context, "Gamma Min", NK_TEXT_LEFT);
-                    s32 slider1 = nk_slider_float(NK_Context, 0, Color_Maps->controlPoints, 1.0f, 0.001f);
+                    s32 slider1 = nk_slider_float(NK_Context, -20.0f, Color_Maps->controlPoints, 1.0f, 0.001f);
                     if (slider1)
                     {
                         Color_Maps->controlPoints[0] = my_Min(Color_Maps->controlPoints[0], Color_Maps->controlPoints[2]);
                     }
 
                     nk_label(NK_Context, "Gamma Mid", NK_TEXT_LEFT);
-                    s32 slider2 = nk_slider_float(NK_Context, 0, Color_Maps->controlPoints + 1, 1.0f, 0.001f);
+                    s32 slider2 = nk_slider_float(NK_Context, -20.0f, Color_Maps->controlPoints + 1, 1.0f, 0.001f);
 
                     nk_label(NK_Context, "Gamma Max", NK_TEXT_LEFT);
                     s32 slider3 = nk_slider_float(NK_Context, 0, Color_Maps->controlPoints + 2, 1.0f, 0.001f);

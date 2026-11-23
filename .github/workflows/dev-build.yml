@@ -9,6 +9,7 @@ on:
       - layers
       - develop
       - agp_fix
+      - gamma
   workflow_dispatch:
     inputs:
       branch:
