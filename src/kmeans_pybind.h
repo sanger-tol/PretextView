@@ -43,7 +43,7 @@ class KmeansClusters
                 sys.attr("path").attr("append")("./build_cmake");
             #else // NDEBUG
                 #ifdef __APPLE__
-                    sys.attr("path").attr("append")("./PretextViewAI.app/Contents/Resources");
+                    sys.attr("path").attr("append")("./" PRETEXTVIEW_BUNDLE_NAME ".app/Contents/Resources");
                 #elif defined(__linux__) 
                     sys.attr("path").attr("append")(".");
                 #else // _WIN32 _WIN64

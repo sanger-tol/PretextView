@@ -540,6 +540,12 @@ global_variable
 u64
 Predicted_Cut_Track_Hash = 0;
 
+// Max raw cut_score on the current map. Track Y and the yellow line use a
+// map-relative [0, 1] scale where 1 = this peak; algorithm threshold = ui * max.
+global_variable
+f32
+Predicted_Cut_Score_Max = 1.0f;
+
 global_variable
 std::vector<int>
 Predicted_Cut_Locs;
@@ -3141,6 +3147,7 @@ MouseMove(GLFWwindow* window, f64 x, f64 y)
         f32 span = Cut_Threshold_Slider.bottom - Cut_Threshold_Slider.top;
         if (span > 1e-3f)
         {
+            // Map-relative [0, 1]: top of slider = tallest peak = yellow max = 1.
             f32 t = (Cut_Threshold_Slider.bottom - (f32)y) / span;
             auto_curation_state.set_cut_threshold(t);
             UpdatePredictedCutCount(1);
@@ -4786,6 +4793,8 @@ Render() {
         if (File_Loaded && pixel_discontinuity_gph)
         {
             graph *gph = pixel_discontinuity_gph;
+            UpdatePredictedCutCount(0, gph);
+            // Map-relative [0, 1]: this map's tallest peak and yellow max are both 1.
             f32 t = my_Max(0.0f, my_Min(1.0f, auto_curation_state.auto_cut_threshold));
 
             // Same world Y mapping as EditablePlot: y = ytop + scale * value
@@ -4798,9 +4807,6 @@ Render() {
             f32 lineY = ModelYToScreen(wy + gph->scale * t);
             f32 mapLeft = ModelXToScreen(-0.5f);
             f32 mapRight = ModelXToScreen(0.5f);
-
-            glUseProgram(Flat_Shader->shaderProgram);
-            glUniformMatrix4fv(Flat_Shader->matLocation, 1, GL_FALSE, textNormalMat);
 
             auto DrawQuad = [](quad_data *qd, u32 slot, f32 x0, f32 y0, f32 x1, f32 y1, nk_colorf col)
             {
@@ -4816,23 +4822,21 @@ Render() {
                 glDrawRangeElements(GL_TRIANGLES, 0, 3, 6, GL_UNSIGNED_SHORT, NULL);
             };
 
-            // Horizontal threshold line across the map at plot height t
+            // Horizontal threshold line across the map at map-relative height t.
             {
                 f32 half = my_Max(1.0f, 1.5f * Screen_Scale.y);
                 nk_colorf lineCol = {1.0f, 0.85f, 0.2f, 0.9f};
+                glUseProgram(Flat_Shader->shaderProgram);
+                glUniformMatrix4fv(Flat_Shader->matLocation, 1, GL_FALSE, textNormalMat);
                 DrawQuad(Edit_Mode_Data, 3,
                     mapLeft, lineY - half,
                     mapRight, lineY + half,
                     lineCol);
 
-                UpdatePredictedCutCount(0, gph);
-
                 // Mark predicted cut pixels on the contact diagonal and on the threshold line
                 nk_colorf markCol = {1.0f, 0.35f, 0.1f, 0.95f};
                 f32 tick = my_Max(4.0f, 6.0f * Screen_Scale.x);
                 f32 thin = my_Max(1.0f, 1.5f * Screen_Scale.x);
-                glUseProgram(Flat_Shader->shaderProgram);
-                glUniformMatrix4fv(Flat_Shader->matLocation, 1, GL_FALSE, textNormalMat);
                 for (int loc : Predicted_Cut_Locs)
                 {
                     if (loc < 0 || (u32)loc >= Number_of_Pixels_1D) continue;
@@ -7499,7 +7503,7 @@ push_extensions_to_opengl(memory_arena *arena, u32 added_index = 0, f32 scale=-1
                     gph->shader->lineSizeLocation = glGetUniformLocation(gph->shader->shaderProgram, "linewidth");
 
                     glUniform1i(glGetUniformLocation(gph->shader->shaderProgram, "pixrearrangelookup"), 3);
-                    glUniform1i(glGetUniformLocation(gph->shader->shaderProgram, "yvalues"), 4 + (s32)exIndex);
+                    glUniform1i(glGetUniformLocation(gph->shader->shaderProgram, "yvalues"), 4 + exIndex);
 
                     u32 nValues = Number_of_Pixels_1D;
                     auto* xValues = new f32[nValues]; // allocate memory for xValues, actually, x is the coordinate of the pixel
@@ -10258,6 +10262,7 @@ UpdatePredictedCutCount(u08 force, graph *track_gph)
         Predicted_Cut_Count_Contigs = 0;
         Predicted_Cut_Map_Hash = 0;
         Predicted_Cut_Track_Hash = 0;
+        Predicted_Cut_Score_Max = 1.0f;
         Predicted_Cut_Locs.clear();
         return;
     }
@@ -10273,6 +10278,7 @@ UpdatePredictedCutCount(u08 force, graph *track_gph)
             mix(track_hash, Map_State->contigRelCoords[i]);
         }
         mix(track_hash, auto_curation_state.auto_cut_smallest_frag_size_in_pixel);
+        mix(track_hash, 7u); // map-relative [0,1] from scores in (0,1]; drawn max = 1
         if (track_hash == 0) track_hash = 1;
 
         map_hash = track_hash;
@@ -10316,11 +10322,33 @@ UpdatePredictedCutCount(u08 force, graph *track_gph)
     std::vector<u32> pixel_rearrange_index(mapped, mapped + Number_of_Pixels_1D);
     glUnmapBuffer(GL_TEXTURE_BUFFER);
 
+    // Score max for this map → UI/yellow use [0, 1] relative to it.
+    // Use the max score in (0, 1] only: values > 1 (peak-branch outliers) must not
+    // set the scale, or the real peaks sit below the yellow line at t = 1.
+    frag_cut_cal_ptr->smallest_frag_size_in_pixel =
+        auto_curation_state.auto_cut_smallest_frag_size_in_pixel;
+    frag_cut_cal_ptr->rearrange_hic_pixel_density(pixel_rearrange_index.data());
+    std::vector<f32> scores;
+    frag_cut_cal_ptr->get_cut_scores_pixel(Contigs, scores);
+    f32 score_max = 0.0f;
+    for (f32 s : scores)
+    {
+        if (s > 0.0f && s <= 1.0f) score_max = my_Max(score_max, s);
+    }
+    if (score_max < 1e-6f)
+    {
+        for (f32 s : scores) score_max = my_Max(score_max, s);
+    }
+    Predicted_Cut_Score_Max = my_Max(score_max, 1e-6f);
+    f32 absolute_threshold =
+        auto_curation_state.auto_cut_threshold * Predicted_Cut_Score_Max;
+
     Predicted_Cut_Locs = frag_cut_cal_ptr->get_cut_locs_pixel(
         auto_curation_state,
         pixel_rearrange_index.data(),
         Contigs,
-        &selected_area);
+        &selected_area,
+        absolute_threshold);
 
     Predicted_Cut_Count = (s32)Predicted_Cut_Locs.size();
     Predicted_Cut_Count_Threshold = auto_curation_state.auto_cut_threshold;
@@ -10329,23 +10357,19 @@ UpdatePredictedCutCount(u08 force, graph *track_gph)
 
     if (need_track)
     {
-        std::vector<f32> scores;
-        frag_cut_cal_ptr->get_cut_scores_pixel(Contigs, scores);
-
+        f32 inv_max = 1.0f / Predicted_Cut_Score_Max;
         std::vector<f32> yValues(Number_of_Pixels_1D, 0.0f);
         for (u32 i = 0; i < Number_of_Pixels_1D && i < scores.size(); ++i)
         {
-            f32 s = scores[i];
-            // Exact identity on [0, 1] so a peak crosses y = t iff score > t;
-            // compress (>1, +inf) into (1, 1.12) so peak-branch cuts at t = 1 stay above the line.
-            f32 disp = (s <= 1.0f) ? my_Max(0.0f, s) : (1.0f + 0.12f * (s - 1.0f) / s);
+            // Peaks taller than the UI max sit on the top line (same as yellow at 1).
+            f32 disp = my_Max(0.0f, my_Min(1.0f, scores[i] * inv_max));
             u32 realx = pixel_rearrange_index[i];
             if (realx < Number_of_Pixels_1D)
             {
                 yValues[realx] = disp;
                 if (track_gph->data)
                 {
-                    track_gph->data[realx] = (u32)(s * 1000.0f + 0.5f);
+                    track_gph->data[realx] = (u32)(disp * 1000.0f + 0.5f);
                 }
             }
         }
@@ -10397,11 +10421,32 @@ auto_cut_func(
             Contigs);
         glBindBuffer(GL_TEXTURE_BUFFER, Contact_Matrix->pixelRearrangmentLookupBuffer);
         const u32 *pixel_rearrange_index = (const u32 *)glMapBufferRange(GL_TEXTURE_BUFFER, 0, Number_of_Pixels_1D * sizeof(u32), GL_MAP_READ_BIT);
+
+        // UI threshold is map-relative [0, 1] (1 = this map's tallest peak).
+        frag_cut_cal_ptr->smallest_frag_size_in_pixel =
+            auto_curation_state.auto_cut_smallest_frag_size_in_pixel;
+        frag_cut_cal_ptr->rearrange_hic_pixel_density(pixel_rearrange_index);
+        std::vector<f32> scores;
+        frag_cut_cal_ptr->get_cut_scores_pixel(Contigs, scores);
+        f32 score_max = 0.0f;
+        for (f32 s : scores)
+        {
+            if (s > 0.0f && s <= 1.0f) score_max = my_Max(score_max, s);
+        }
+        if (score_max < 1e-6f)
+        {
+            for (f32 s : scores) score_max = my_Max(score_max, s);
+        }
+        Predicted_Cut_Score_Max = my_Max(score_max, 1e-6f);
+        f32 absolute_threshold =
+            auto_curation_state.auto_cut_threshold * Predicted_Cut_Score_Max;
+
         std::vector<int> cut_locs_pixel = frag_cut_cal_ptr->get_cut_locs_pixel(
             auto_curation_state, 
-            pixel_rearrange_index, // pixel_rearrangement_buffer
+            pixel_rearrange_index,
             Contigs,
-            &selected_area
+            &selected_area,
+            absolute_threshold
         );
         glUnmapBuffer(GL_TEXTURE_BUFFER);
         
@@ -15721,7 +15766,7 @@ MainArgs
                                 
                                 nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30.0f, 1);
 
-                                nk_label(NK_Context, "Cut threshold (default: 0.05)", NK_TEXT_LEFT);
+                                nk_label(NK_Context, "Cut threshold (0-1 vs map max peak; default: 0.05)", NK_TEXT_LEFT);
                                 nk_edit_string_zero_terminated(
                                     NK_Context, 
                                     NK_EDIT_FIELD, 

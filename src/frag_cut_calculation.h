@@ -115,15 +115,20 @@ public:
         }
     }
 
+    // absolute_threshold < 0 → use auto_curation_state.auto_cut_threshold as-is.
+    // Otherwise use absolute_threshold (e.g. relative_ui * map_score_max).
     std::vector<int> get_cut_locs_pixel(
         const AutoCurationState& auto_curation_state,
         const u32* pixel_rearrange_index_, 
         const map_contigs* Contigs,
-        const SelectArea* select_area=nullptr)
+        const SelectArea* select_area=nullptr,
+        f32 absolute_threshold=-1.0f)
     {   
         // Cut parameters from auto-curation state
         this->smallest_frag_size_in_pixel = auto_curation_state.auto_cut_smallest_frag_size_in_pixel;
-        this->cut_threshold = auto_curation_state.auto_cut_threshold;
+        this->cut_threshold = (absolute_threshold >= 0.0f)
+            ? absolute_threshold
+            : auto_curation_state.auto_cut_threshold;
 
         // rearrange index 
         this->rearrange_hic_pixel_density(pixel_rearrange_index_);
@@ -141,7 +146,7 @@ public:
     /*
     Per map pixel, the exact relative discontinuity score that find_break_points
     compares against cut_threshold: a window at pixel p triggers a break iff
-    scores[p] > cut_threshold. Evaluated across all contigs in the map using the
+    scores[p] >= cut_threshold. Evaluated across all contigs in the map using the
     rearranged hic_pixel_density left by rearrange_hic_pixel_density / get_cut_locs_pixel.
     */
     void get_cut_scores_pixel(
@@ -188,7 +193,9 @@ public:
                     auto peak_ratio = [&](f32 avg) -> f32
                     {
                         if (avg > 0.0f) return (current_window - avg) / avg;
-                        return current_window > 0.0f ? 2.0f : 0.0f;
+                        // Zero baseline still triggers find_break_points; keep score
+                        // at 0 here so it cannot become the map-relative "max peak".
+                        return 0.0f;
                     };
                     f32 peak = std::min(peak_ratio(avgBefore), peak_ratio(avgAfter));
 
@@ -226,9 +233,11 @@ public:
                 
                 f32 current_window = (prefix_sum[i + windows_size/2 + 1] - prefix_sum[i - windows_size/2 + 1]);
                 
+                // >= so a peak whose score equals the threshold (e.g. map-relative
+                // yellow at 1.0 = max peak) still counts as a cut.
                 if (
-                    (avgBefore - current_window > avgBefore * threshold && avgAfter - current_window > avgAfter * threshold) ||
-                    (current_window - avgBefore > avgBefore * threshold && current_window - avgAfter  > avgAfter * threshold)
+                    (avgBefore - current_window >= avgBefore * threshold && avgAfter - current_window >= avgAfter * threshold) ||
+                    (current_window - avgBefore >= avgBefore * threshold && current_window - avgAfter  >= avgAfter * threshold)
                 ) 
                 {   
                     u08 min_flag = avgBefore > current_window;  
