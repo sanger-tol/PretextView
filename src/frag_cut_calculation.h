@@ -10,6 +10,7 @@
 #include <vector>
 #include <string>
 #include <limits>
+#include <algorithm>
 #include "genomeData.h"
 #include "utilsPretextView.h"
 #include "copy_texture.h"
@@ -135,6 +136,67 @@ public:
             this->get_single_fragment_cut_locs(i, cut_locs_pixel); 
         }
         return cut_locs_pixel;
+    }
+
+    /*
+    Per map pixel, the exact relative discontinuity score that find_break_points
+    compares against cut_threshold: a window at pixel p triggers a break iff
+    scores[p] > cut_threshold. Evaluated across all contigs in the map using the
+    rearranged hic_pixel_density left by rearrange_hic_pixel_density / get_cut_locs_pixel.
+    */
+    void get_cut_scores_pixel(
+        const map_contigs* Contigs,
+        std::vector<f32>& scores) const
+    {
+        const u32 n_total = (u32)this->hic_pixel_density.size();
+        scores.assign(n_total, 0.0f);
+        if (!Contigs || !n_total) return;
+
+        const int w = (int)this->smallest_frag_size_in_pixel;
+        if (w <= 0) return;
+
+        std::vector<f32> prefix_sum;
+        u32 start = 0;
+        for (u32 c = 0; c < Contigs->numberOfContigs; ++c)
+        {
+            const int n = (int)Contigs->contigs_arr[c].length;
+            if (n <= 0) continue;
+            if (start + (u32)n > n_total) break;
+
+            if (n >= 2 * w + 1)
+            {
+                prefix_sum.assign(n + 1, 0.f);
+                for (int i = 0; i < n; ++i)
+                {
+                    prefix_sum[i + 1] = prefix_sum[i] + this->hic_pixel_density[start + i];
+                }
+
+                for (int i = w; i < n - w; ++i)
+                {
+                    f32 avgBefore = prefix_sum[i] - prefix_sum[i - w];
+                    f32 avgAfter = prefix_sum[i + w + 1] - prefix_sum[i + 1];
+                    f32 current_window = prefix_sum[i + w / 2 + 1] - prefix_sum[i - w / 2 + 1];
+
+                    f32 dip = 0.0f;
+                    if (avgBefore > 0.0f && avgAfter > 0.0f)
+                    {
+                        dip = std::min(
+                            (avgBefore - current_window) / avgBefore,
+                            (avgAfter - current_window) / avgAfter);
+                    }
+
+                    auto peak_ratio = [&](f32 avg) -> f32
+                    {
+                        if (avg > 0.0f) return (current_window - avg) / avg;
+                        return current_window > 0.0f ? 2.0f : 0.0f;
+                    };
+                    f32 peak = std::min(peak_ratio(avgBefore), peak_ratio(avgAfter));
+
+                    scores[start + i] = std::max(0.0f, std::max(dip, peak));
+                }
+            }
+            start += (u32)n;
+        }
     }
 
     /* break_points holds cut positions in global pixel coordinates */
