@@ -4539,6 +4539,12 @@ Render() {
                             glUniform1f(gph->shader->yScaleLocation, gph->scale);
                             glUniform1f(gph->shader->yTopLocation, wy);
                             glUniform1f(gph->shader->lineSizeLocation, gph->lineSize / Camera_Position.z);
+                            glUniform1i(gph->shader->plotStyleLocation, (GLint)gph->plotStyle);
+                            // One model-space pixel wide, scaled by Line/Bar Width.
+                            f32 barHalf =
+                                (0.5f / (f32)my_Max(Number_of_Pixels_1D, 1u)) *
+                                my_Max(0.05f, gph->lineSize);
+                            glUniform1f(gph->shader->barHalfWidthLocation, barHalf);
 
                             glBindBuffer(GL_ARRAY_BUFFER, gph->vbo);
                             glBindVertexArray(gph->vao);
@@ -7323,6 +7329,7 @@ add_graph_to_extensions(
     gph->scale = 0.0f;  // Will be set by push_extensions_to_opengl
     gph->base = 0.0f;
     gph->lineSize = 0.0f;
+    gph->plotStyle = GraphPlotStyle_Line;
     
     node->type = extension_graph;      // assign the gph to node
     node->extension = gph;
@@ -7470,6 +7477,7 @@ push_extensions_to_opengl(memory_arena *arena, u32 added_index = 0, f32 scale=-1
                     gph->scale = scale>0.f? scale : DefaultGraphScale;
                     gph->base = DefaultGraphBase;
                     gph->lineSize = DefaultGraphLineSize;
+                    gph->plotStyle = GraphPlotStyle_Line;
                     
                     // Set color and label based on extension name
                     if (strcmp((char*)gph->name, EXT_NAME_5P_TELOMERE) == 0) {
@@ -7501,6 +7509,9 @@ push_extensions_to_opengl(memory_arena *arena, u32 added_index = 0, f32 scale=-1
                     gph->shader->yScaleLocation = glGetUniformLocation(gph->shader->shaderProgram, "yscale");
                     gph->shader->yTopLocation = glGetUniformLocation(gph->shader->shaderProgram, "ytop");
                     gph->shader->lineSizeLocation = glGetUniformLocation(gph->shader->shaderProgram, "linewidth");
+                    gph->shader->plotStyleLocation = glGetUniformLocation(gph->shader->shaderProgram, "plotstyle");
+                    gph->shader->barHalfWidthLocation = glGetUniformLocation(gph->shader->shaderProgram, "barHalfWidth");
+                    glUniform1i(gph->shader->plotStyleLocation, (GLint)GraphPlotStyle_Line);
 
                     glUniform1i(glGetUniformLocation(gph->shader->shaderProgram, "pixrearrangelookup"), 3);
                     glUniform1i(glGetUniformLocation(gph->shader->shaderProgram, "yvalues"), 4 + exIndex);
@@ -8586,6 +8597,7 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
                                             gph->scale = 0.0f;  // Will be set by push_extensions_to_opengl
                                             gph->base = 0.0f;
                                             gph->lineSize = 0.0f;
+                                            gph->plotStyle = GraphPlotStyle_Line;
 
                                             node->type = type;      // assign the gph to node
                                             node->extension = gph;
@@ -16727,11 +16739,11 @@ MainArgs
                                                     
                                                     bounds = nk_widget_bounds(NK_Context);
                                                     gph->on = nk_check_label(NK_Context, buff, (s32)gph->on) ? 1 : 0;
-                                                    if (nk_contextual_begin(NK_Context, 0, nk_vec2(Screen_Scale.x * 320, Screen_Scale.y * 340), bounds))
+                                                    if (nk_contextual_begin(NK_Context, 0, nk_vec2(Screen_Scale.x * 320, Screen_Scale.y * 380), bounds))
                                                     {
                                                         struct nk_colorf colour = gph->colour;
 
-                                                        nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 330, 2);
+                                                        nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 370, 2);
                                                         nk_group_begin(NK_Context, "...1", 0);
                                                         {
                                                             nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
@@ -16773,7 +16785,18 @@ MainArgs
                                                             nk_slider_float(NK_Context, 0, &gph->scale, 8.0f * DefaultGraphScale, 0.005f);
                                                             if (nk_button_label(NK_Context, "Default")) gph->scale = DefaultGraphScale;
 
-                                                            nk_label(NK_Context, "Line Width", NK_TEXT_CENTERED);
+                                                            nk_label(NK_Context, "Style", NK_TEXT_CENTERED);
+                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 2);
+                                                            if (nk_option_label(NK_Context, "Line", gph->plotStyle == GraphPlotStyle_Line))
+                                                                gph->plotStyle = GraphPlotStyle_Line;
+                                                            if (nk_option_label(NK_Context, "Bar", gph->plotStyle == GraphPlotStyle_Bar))
+                                                                gph->plotStyle = GraphPlotStyle_Bar;
+
+                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            nk_label(
+                                                                NK_Context,
+                                                                gph->plotStyle == GraphPlotStyle_Bar ? "Bar Width" : "Line Width",
+                                                                NK_TEXT_CENTERED);
                                                             nk_slider_float(NK_Context, 0.1f, &gph->lineSize, 2.0f * DefaultGraphLineSize, 0.001f);
                                                             if (nk_button_label(NK_Context, "Default")) gph->lineSize = DefaultGraphLineSize;
 
