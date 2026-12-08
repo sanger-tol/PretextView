@@ -211,19 +211,6 @@ void
 SetTheme(struct nk_context *ctx, enum theme theme);
 
 global_variable
-    f32
-        bgcolor[][4] =
-            {
-                {0.2f, 0.6f, 0.4f, 1.0f},       // original
-                {0.922f, 0.635f, 0.369f, 1.0f}, // jasper (orange)
-                {0.62f, 0.482f, 0.71f, 1.0f},   // heather (lavender)
-                {0.29f, 0.545f, 0.659f, 1.0f},  // Carolina (blue)
-                {1.0f, 1.0f, 1.0f, 1.0f},       // white
-                {0.765f, 0.765f, 0.765f, 1.0f}, // Grey
-                {0.0f, 0.0f, 0.0f, 1.0f}        // Black
-};
-
-global_variable
     u08
         active_bgcolor = 0;
 
@@ -248,26 +235,18 @@ global_variable
         meta_data_curcolorProfile = default_metadata_colorProfile;
 
 global_variable
-    f32
-        meta_dataColors[][3] =
-            {
-                {1.666f, 2.666f, 3.666f}, // original
-                {2.666f, 1.666f, 3.666f},
-                {3.666f, 2.666f, 1.666f},
-                {5.666f, 3.666f, 2.666f}};
-
-global_variable
     u08
         activeGraphColour = 0;
 
+// nk_colorf view of Graph_Colour_Table (values live in PretextViewConstants.h).
 global_variable
     nk_colorf
         graphColors[] =
             {
-                {0.1f, 0.8f, 0.7f, 1.0f},       // Default
-                {1.0f, 0.341f, 0.2f, 1.0f},     // Vermillion
-                {0.137f, 0.451f, 0.882f, 1.0f}, // essence (vibrant blue)
-                {0.706f, 0.0f, 1.0f, 1.0f}      // Drystorm (purple)
+                {Graph_Colour_Table[0][0], Graph_Colour_Table[0][1], Graph_Colour_Table[0][2], Graph_Colour_Table[0][3]},
+                {Graph_Colour_Table[1][0], Graph_Colour_Table[1][1], Graph_Colour_Table[1][2], Graph_Colour_Table[1][3]},
+                {Graph_Colour_Table[2][0], Graph_Colour_Table[2][1], Graph_Colour_Table[2][2], Graph_Colour_Table[2][3]},
+                {Graph_Colour_Table[3][0], Graph_Colour_Table[3][1], Graph_Colour_Table[3][2], Graph_Colour_Table[3][3]}
 };
 
 // 0 shows every alg group. 1..6 show only d1..d6.
@@ -4265,15 +4244,6 @@ void DrawOutlinedText(
 
 
 global_variable
-char
-Extension_Magic_Bytes[][4] = 
-{
-    {'p', 's', 'g', 'h'}
-};
-
-
-
-global_variable
 extension_sentinel
 Extensions = {};
 
@@ -7247,9 +7217,6 @@ global_variable
 libdeflate_compressor *
 Compressor;
 
-global_variable
-u08 Magic[] = {'p', 's', 't', 'm'};
-
 global_function
 FILE *
 TestFile(const char *fileName, u64 *fileSize = 0)
@@ -7273,14 +7240,14 @@ TestFile(const char *fileName, u64 *fileSize = 0)
                 fseek(file, 0, SEEK_SET);
             }
 
-            u08 magicTest[sizeof(Magic)];
+            u08 magicTest[sizeof(Map_File_Magic)];
 
             u32 bytesRead = (u32)fread(magicTest, 1, sizeof(magicTest), file);
             if (bytesRead == sizeof(magicTest))
             {
-                ForLoop(sizeof(Magic))
+                ForLoop(sizeof(Map_File_Magic))
                 {
-                    if (Magic[index] != magicTest[index]) 
+                    if (Map_File_Magic[index] != magicTest[index]) 
                     {
                         fclose(file);
                         file = 0;
@@ -8467,7 +8434,7 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
         //     + (u32 compressed head length)
         //     + (u32 decompressed head length)
         //     + compressed header length
-        u32 currLocation = sizeof(Magic) + 8 + nBytesHeaderComp;
+        u32 currLocation = sizeof(Map_File_Magic) + 8 + nBytesHeaderComp;
         
         // locating the pointers to data of entries
         ForLoop((Number_of_Textures_1D + 1) * (Number_of_Textures_1D >> 1)) // loop through total number of the textures
@@ -12665,18 +12632,6 @@ SetSaveStatePaths()
 #endif
     
 }
-
-global_variable
-u08
-SaveState_Magic[5] = {'p', 't', 's', 'x', 3};
-
-global_variable
-u08
-SaveState_Magic_Tail_Auto = 2;
-
-global_variable
-u08
-SaveState_Magic_Tail_Manual = 3;
 
 global_function
 u08

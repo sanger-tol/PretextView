@@ -53,6 +53,45 @@
 #define SaveState_Scaff_Entry_Bytes_V2 8
 #define SaveState_Scaff_Entry_Bytes_V3 12
 
+// Map / extension / savestate file magic
+global_variable u08 Map_File_Magic[] = {'p', 's', 't', 'm'};
+global_variable char Extension_Magic_Bytes[][4] =
+{
+    {'p', 's', 'g', 'h'}
+};
+global_variable u08 SaveState_Magic[5] = {'p', 't', 's', 'x', 3};
+global_variable u08 SaveState_Magic_Tail_Auto = 2;
+global_variable u08 SaveState_Magic_Tail_Manual = 3;
+
+// Background colour presets (Classic, Jasper, Heather, Carolina, White, Grey, Black)
+global_variable f32 bgcolor[][4] =
+{
+    {0.2f, 0.6f, 0.4f, 1.0f},
+    {0.922f, 0.635f, 0.369f, 1.0f},
+    {0.62f, 0.482f, 0.71f, 1.0f},
+    {0.29f, 0.545f, 0.659f, 1.0f},
+    {1.0f, 1.0f, 1.0f, 1.0f},
+    {0.765f, 0.765f, 0.765f, 1.0f},
+    {0.0f, 0.0f, 0.0f, 1.0f}
+};
+
+// Graph colour presets as RGBA floats (Default, Vermillion, Blue, Purple)
+global_variable f32 Graph_Colour_Table[][4] =
+{
+    {0.1f, 0.8f, 0.7f, 1.0f},
+    {1.0f, 0.341f, 0.2f, 1.0f},
+    {0.137f, 0.451f, 0.882f, 1.0f},
+    {0.706f, 0.0f, 1.0f, 1.0f}
+};
+
+global_variable f32 meta_dataColors[][3] =
+{
+    {1.666f, 2.666f, 3.666f},
+    {2.666f, 1.666f, 3.666f},
+    {3.666f, 2.666f, 1.666f},
+    {5.666f, 3.666f, 2.666f}
+};
+
 global_variable const char *bg_color[] = {
     "Classic",
     "Jasper",
