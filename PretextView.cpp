@@ -16739,20 +16739,88 @@ MainArgs
                                                     
                                                     bounds = nk_widget_bounds(NK_Context);
                                                     gph->on = nk_check_label(NK_Context, buff, (s32)gph->on) ? 1 : 0;
-                                                    if (nk_contextual_begin(NK_Context, 0, nk_vec2(Screen_Scale.x * 320, Screen_Scale.y * 380), bounds))
+                                                    if (nk_contextual_begin(NK_Context, 0, nk_vec2(Screen_Scale.x * 420, Screen_Scale.y * 500), bounds))
                                                     {
                                                         struct nk_colorf colour = gph->colour;
+                                                        const f32 row_h = Screen_Scale.y * 30.0f;
+                                                        // Same full-width slider as before, with a typed value row underneath.
+                                                        auto SliderWithEdit = [&](f32 min_v, f32 *val, f32 max_v, f32 slider_step, f32 prop_step)
+                                                        {
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
+                                                            nk_slider_float(NK_Context, min_v, val, max_v, slider_step);
+                                                            nk_property_float(NK_Context, "#Value:", min_v, val, max_v, prop_step, prop_step);
+                                                        };
 
-                                                        nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 370, 2);
+                                                        nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 490, 2);
                                                         nk_group_begin(NK_Context, "...1", 0);
                                                         {
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
                                                             nk_label(NK_Context, "Plot Colour", NK_TEXT_CENTERED);
 
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 200, 1);
+                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 180, 1);
                                                             colour = nk_color_picker(NK_Context, colour, NK_RGBA);
 
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            int ri = (int)(colour.r * 255.0f + 0.5f);
+                                                            int gi = (int)(colour.g * 255.0f + 0.5f);
+                                                            int bi = (int)(colour.b * 255.0f + 0.5f);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
+                                                            nk_property_int(NK_Context, "R:", 0, &ri, 255, 1, 1);
+                                                            nk_property_int(NK_Context, "G:", 0, &gi, 255, 1, 1);
+                                                            nk_property_int(NK_Context, "B:", 0, &bi, 255, 1, 1);
+                                                            colour.r = (f32)ri / 255.0f;
+                                                            colour.g = (f32)gi / 255.0f;
+                                                            colour.b = (f32)bi / 255.0f;
+
+                                                            static char plot_hex_buf[16] = "#1ACCCC";
+                                                            static graph *plot_hex_gph = nullptr;
+                                                            static nk_colorf plot_hex_last = {0, 0, 0, 0};
+                                                            auto HexFromColour = [](nk_colorf c, char *out, size_t n)
+                                                            {
+                                                                stbsp_snprintf(
+                                                                    out, (int)n, "#%02X%02X%02X",
+                                                                    (int)(c.r * 255.0f + 0.5f),
+                                                                    (int)(c.g * 255.0f + 0.5f),
+                                                                    (int)(c.b * 255.0f + 0.5f));
+                                                            };
+                                                            if (plot_hex_gph != gph)
+                                                            {
+                                                                plot_hex_gph = gph;
+                                                                HexFromColour(colour, plot_hex_buf, sizeof(plot_hex_buf));
+                                                                plot_hex_last = colour;
+                                                            }
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
+                                                            nk_flags hex_edit = nk_edit_string_zero_terminated(
+                                                                NK_Context,
+                                                                NK_EDIT_FIELD | NK_EDIT_SIG_ENTER,
+                                                                plot_hex_buf,
+                                                                (int)sizeof(plot_hex_buf),
+                                                                nk_filter_default);
+                                                            if (hex_edit & NK_EDIT_COMMITED)
+                                                            {
+                                                                const char *p = plot_hex_buf;
+                                                                if (*p == '#') ++p;
+                                                                unsigned int rgb = 0;
+                                                                if (sscanf(p, "%06x", &rgb) == 1 || sscanf(p, "%06X", &rgb) == 1)
+                                                                {
+                                                                    colour.r = (f32)((rgb >> 16) & 0xFF) / 255.0f;
+                                                                    colour.g = (f32)((rgb >> 8) & 0xFF) / 255.0f;
+                                                                    colour.b = (f32)(rgb & 0xFF) / 255.0f;
+                                                                    HexFromColour(colour, plot_hex_buf, sizeof(plot_hex_buf));
+                                                                    plot_hex_last = colour;
+                                                                }
+                                                            }
+                                                            else if (!(hex_edit & NK_EDIT_ACTIVE))
+                                                            {
+                                                                if (colour.r != plot_hex_last.r ||
+                                                                    colour.g != plot_hex_last.g ||
+                                                                    colour.b != plot_hex_last.b)
+                                                                {
+                                                                    HexFromColour(colour, plot_hex_buf, sizeof(plot_hex_buf));
+                                                                    plot_hex_last = colour;
+                                                                }
+                                                            }
+
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
                                                             if (nk_button_label(NK_Context, "Default"))
                                                             {
                                                                 linkage_colour groupColour;
@@ -16764,11 +16832,13 @@ MainArgs
                                                                 {
                                                                     colour = DefaultGraphColour;
                                                                 }
+                                                                HexFromColour(colour, plot_hex_buf, sizeof(plot_hex_buf));
+                                                                plot_hex_last = colour;
                                                             }
 
                                                             gph->colour = colour;
 
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
                                                             gph->nameOn = nk_check_label(NK_Context, "Label", (s32)gph->nameOn) ? 1 : 0;
 
                                                             nk_group_end(NK_Context);
@@ -16776,28 +16846,28 @@ MainArgs
                                             
                                                         nk_group_begin(NK_Context, "...2", 0);
                                                         {
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
                                                             nk_label(NK_Context, "Plot Height", NK_TEXT_CENTERED);
-                                                            nk_slider_float(NK_Context, -16.0f * DefaultGraphBase, &gph->base, 32.0f * DefaultGraphBase, 16.0f);
+                                                            SliderWithEdit(-16.0f * DefaultGraphBase, &gph->base, 32.0f * DefaultGraphBase, 16.0f, 1.0f);
                                                             if (nk_button_label(NK_Context, "Default")) gph->base = DefaultGraphBase;
 
                                                             nk_label(NK_Context, "Plot Scale", NK_TEXT_CENTERED);
-                                                            nk_slider_float(NK_Context, 0, &gph->scale, 8.0f * DefaultGraphScale, 0.005f);
+                                                            SliderWithEdit(0.0f, &gph->scale, 8.0f * DefaultGraphScale, 0.005f, 0.001f);
                                                             if (nk_button_label(NK_Context, "Default")) gph->scale = DefaultGraphScale;
 
                                                             nk_label(NK_Context, "Style", NK_TEXT_CENTERED);
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 2);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 2);
                                                             if (nk_option_label(NK_Context, "Line", gph->plotStyle == GraphPlotStyle_Line))
                                                                 gph->plotStyle = GraphPlotStyle_Line;
                                                             if (nk_option_label(NK_Context, "Bar", gph->plotStyle == GraphPlotStyle_Bar))
                                                                 gph->plotStyle = GraphPlotStyle_Bar;
 
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
                                                             nk_label(
                                                                 NK_Context,
                                                                 gph->plotStyle == GraphPlotStyle_Bar ? "Bar Width" : "Line Width",
                                                                 NK_TEXT_CENTERED);
-                                                            nk_slider_float(NK_Context, 0.1f, &gph->lineSize, 2.0f * DefaultGraphLineSize, 0.001f);
+                                                            SliderWithEdit(0.1f, &gph->lineSize, 2.0f * DefaultGraphLineSize, 0.001f, 0.001f);
                                                             if (nk_button_label(NK_Context, "Default")) gph->lineSize = DefaultGraphLineSize;
 
                                                             nk_group_end(NK_Context);
