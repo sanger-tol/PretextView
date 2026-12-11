@@ -134,6 +134,8 @@ struct editable_plot_shader
     GLint yScaleLocation;
     GLint yTopLocation;
     GLint lineSizeLocation;
+    GLint plotStyleLocation;
+    GLint barHalfWidthLocation;
 };
 
 struct quad_data

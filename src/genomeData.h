@@ -187,6 +187,13 @@ struct Extension_Graph_Data
 
 
 // extension structures
+enum
+graph_plot_style : u08
+{
+    GraphPlotStyle_Line = 0,
+    GraphPlotStyle_Bar = 1,
+};
+
 struct
 graph  // NOTE: don't change the order of the members, or the SaveState and LoadState function will break
 {
@@ -202,6 +209,8 @@ graph  // NOTE: don't change the order of the members, or the SaveState and Load
     u16 nameOn;
     nk_colorf colour;
     u08 activecolor;
+    // Append-only: SaveState copies 32 bytes from offset 88 (scale..colour).
+    u08 plotStyle; // graph_plot_style
 };
 
 

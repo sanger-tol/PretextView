@@ -207,7 +207,7 @@ Application will be installed to the 'app' folder in the source directory.
 ```bash
 xattr -d com.apple.quarantine /path/to/the/downloaded/dmg/file
 ```
-to remove the **quarantine** and then unmount and re-mount the dmg file. And then try to open the `PretextViewAI.app`.
+to remove the **quarantine** and then unmount and re-mount the dmg file. And then try to open the versioned app (e.g. `PretextViewAI-1.1.0a.app`).
 
 
 # Details of sorting algorithm

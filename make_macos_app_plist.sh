@@ -1,7 +1,7 @@
 #!/bin/bash
 
-APPVERSION=$1
-app_name="PretextViewAI"
+APPVERSION=${1:?usage: $0 <version> [bundle_name]}
+app_name=${2:-PretextViewAI}
 
 cat > "Info.plist" <<END
 <?xml version="1.0" encoding="UTF-8"?>

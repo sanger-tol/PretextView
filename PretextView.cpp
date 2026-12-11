@@ -211,19 +211,6 @@ void
 SetTheme(struct nk_context *ctx, enum theme theme);
 
 global_variable
-    f32
-        bgcolor[][4] =
-            {
-                {0.2f, 0.6f, 0.4f, 1.0f},       // original
-                {0.922f, 0.635f, 0.369f, 1.0f}, // jasper (orange)
-                {0.62f, 0.482f, 0.71f, 1.0f},   // heather (lavender)
-                {0.29f, 0.545f, 0.659f, 1.0f},  // Carolina (blue)
-                {1.0f, 1.0f, 1.0f, 1.0f},       // white
-                {0.765f, 0.765f, 0.765f, 1.0f}, // Grey
-                {0.0f, 0.0f, 0.0f, 1.0f}        // Black
-};
-
-global_variable
     u08
         active_bgcolor = 0;
 
@@ -248,26 +235,18 @@ global_variable
         meta_data_curcolorProfile = default_metadata_colorProfile;
 
 global_variable
-    f32
-        meta_dataColors[][3] =
-            {
-                {1.666f, 2.666f, 3.666f}, // original
-                {2.666f, 1.666f, 3.666f},
-                {3.666f, 2.666f, 1.666f},
-                {5.666f, 3.666f, 2.666f}};
-
-global_variable
     u08
         activeGraphColour = 0;
 
+// nk_colorf view of Graph_Colour_Table (values live in PretextViewConstants.h).
 global_variable
     nk_colorf
         graphColors[] =
             {
-                {0.1f, 0.8f, 0.7f, 1.0f},       // Default
-                {1.0f, 0.341f, 0.2f, 1.0f},     // Vermillion
-                {0.137f, 0.451f, 0.882f, 1.0f}, // essence (vibrant blue)
-                {0.706f, 0.0f, 1.0f, 1.0f}      // Drystorm (purple)
+                {Graph_Colour_Table[0][0], Graph_Colour_Table[0][1], Graph_Colour_Table[0][2], Graph_Colour_Table[0][3]},
+                {Graph_Colour_Table[1][0], Graph_Colour_Table[1][1], Graph_Colour_Table[1][2], Graph_Colour_Table[1][3]},
+                {Graph_Colour_Table[2][0], Graph_Colour_Table[2][1], Graph_Colour_Table[2][2], Graph_Colour_Table[2][3]},
+                {Graph_Colour_Table[3][0], Graph_Colour_Table[3][1], Graph_Colour_Table[3][2], Graph_Colour_Table[3][3]}
 };
 
 // 0 shows every alg group. 1..6 show only d1..d6.
@@ -504,6 +483,53 @@ global_variable
 u08
 MetaData_Help_Drag = 0;
 
+// Screen-space vertical cut-threshold slider next to pixel_discontinuity
+struct cut_threshold_slider_ui
+{
+    u08 visible;
+    u08 dragging;
+    f32 x;
+    f32 top;
+    f32 bottom;
+    f32 width;
+    f32 hit_pad;
+};
+
+global_variable
+cut_threshold_slider_ui
+Cut_Threshold_Slider = {};
+
+global_variable
+s32
+Predicted_Cut_Count = -1;
+
+global_variable
+f32
+Predicted_Cut_Count_Threshold = -1.0f;
+
+global_variable
+u32
+Predicted_Cut_Count_Contigs = 0;
+
+global_variable
+u64
+Predicted_Cut_Map_Hash = 0;
+
+global_variable
+u64
+Predicted_Cut_Track_Hash = 0;
+
+// Max raw cut_score on the current map. Track Y and the yellow line use a
+// map-relative [0, 1] scale where 1 = this peak; algorithm threshold = ui * max.
+global_variable
+f32
+Predicted_Cut_Score_Max = 1.0f;
+
+global_variable
+std::vector<int>
+Predicted_Cut_Locs;
+
+global_function void UpdatePredictedCutCount(u08 force = 0, graph *track_gph = nullptr);
 
 global_variable
 edit_pixels
@@ -3095,8 +3121,25 @@ MouseMove(GLFWwindow* window, f64 x, f64 y)
         redisplay = 1;
     }
 
+    if (Cut_Threshold_Slider.dragging && !UI_On)
+    {
+        f32 span = Cut_Threshold_Slider.bottom - Cut_Threshold_Slider.top;
+        if (span > 1e-3f)
+        {
+            // Map-relative [0, 1]: top of slider = tallest peak = yellow max = 1.
+            f32 t = (Cut_Threshold_Slider.bottom - (f32)y) / span;
+            auto_curation_state.set_cut_threshold(t);
+            UpdatePredictedCutCount(1);
+            redisplay = 1;
+        }
+    }
+
     if (UI_On)
     {
+    }
+    else if (Cut_Threshold_Slider.dragging)
+    {
+        // Consume mouse while dragging the cut-threshold slider
     }
     else // ui_on == false
     {
@@ -3455,6 +3498,7 @@ Mouse(GLFWwindow* window, s32 button, s32 action, s32 mods)
 
     if (UI_On)
     {
+        Cut_Threshold_Slider.dragging = 0;
         if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS)
         {
             Deferred_Close_UI = 1;
@@ -3462,6 +3506,32 @@ Mouse(GLFWwindow* window, s32 button, s32 action, s32 mods)
     }
     else // UI not on 
     {
+        if (button == primaryMouse && action == GLFW_PRESS && Cut_Threshold_Slider.visible)
+        {
+            f32 left = Cut_Threshold_Slider.x - Cut_Threshold_Slider.hit_pad;
+            f32 right = Cut_Threshold_Slider.x + Cut_Threshold_Slider.width + Cut_Threshold_Slider.hit_pad + 80.0f * Screen_Scale.x;
+            f32 top = Cut_Threshold_Slider.top - Cut_Threshold_Slider.hit_pad;
+            f32 bottom = Cut_Threshold_Slider.bottom + Cut_Threshold_Slider.hit_pad;
+            if (x >= left && x <= right && y >= top && y <= bottom)
+            {
+                Cut_Threshold_Slider.dragging = 1;
+                f32 span = Cut_Threshold_Slider.bottom - Cut_Threshold_Slider.top;
+                if (span > 1e-3f)
+                {
+                    f32 t = (Cut_Threshold_Slider.bottom - (f32)y) / span;
+                    auto_curation_state.set_cut_threshold(t);
+                    UpdatePredictedCutCount(1);
+                }
+                Redisplay = 1;
+                return;
+            }
+        }
+        if (button == primaryMouse && Cut_Threshold_Slider.dragging && action == GLFW_RELEASE)
+        {
+            Cut_Threshold_Slider.dragging = 0;
+            Redisplay = 1;
+            return;
+        }
         if (button == primaryMouse && Edit_Mode && action == GLFW_PRESS)
         {
             Edit_Pixels.editing = !Edit_Pixels.editing;
@@ -3582,6 +3652,7 @@ Mouse(GLFWwindow* window, s32 button, s32 action, s32 mods)
         else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS)
         {
             UI_On = !UI_On;
+            Cut_Threshold_Slider.dragging = 0;
             Mouse_Move.x = Mouse_Move.y = -1;
             Redisplay = 1;
             ++NK_Device->lastContextMemory[0];
@@ -4173,15 +4244,6 @@ void DrawOutlinedText(
 
 
 global_variable
-char
-Extension_Magic_Bytes[][4] = 
-{
-    {'p', 's', 'g', 'h'}
-};
-
-
-
-global_variable
 extension_sentinel
 Extensions = {};
 
@@ -4417,6 +4479,8 @@ Render() {
    
     // Extensions
     u08 graphNamesOn = 0;
+    graph *pixel_discontinuity_gph = nullptr;
+    Cut_Threshold_Slider.visible = 0;
     {
         TraverseLinkedList(Extensions.head, extension_node)
         {
@@ -4429,6 +4493,11 @@ Render() {
                         if (gph->on)
                         {
                             if (gph->nameOn) graphNamesOn = 1;
+                            if (strcmp((char *)gph->name, "pixel_discontinuity") == 0)
+                            {
+                                pixel_discontinuity_gph = gph;
+                                UpdatePredictedCutCount(0, gph);
+                            }
 
                             f32 factor1 = 1.0f / (2.0f * Camera_Position.z);
                             f32 factor2 = 2.0f / height;
@@ -4440,6 +4509,12 @@ Render() {
                             glUniform1f(gph->shader->yScaleLocation, gph->scale);
                             glUniform1f(gph->shader->yTopLocation, wy);
                             glUniform1f(gph->shader->lineSizeLocation, gph->lineSize / Camera_Position.z);
+                            glUniform1i(gph->shader->plotStyleLocation, (GLint)gph->plotStyle);
+                            // One model-space pixel wide, scaled by Line/Bar Width.
+                            f32 barHalf =
+                                (0.5f / (f32)my_Max(Number_of_Pixels_1D, 1u)) *
+                                my_Max(0.05f, gph->lineSize);
+                            glUniform1f(gph->shader->barHalfWidthLocation, barHalf);
 
                             glBindBuffer(GL_ARRAY_BUFFER, gph->vbo);
                             glBindVertexArray(gph->vao);
@@ -4620,7 +4695,7 @@ Render() {
     }
 
     // Text / UI Rendering
-    if (Contig_Name_Labels->on || Scale_Bars->on || Tool_Tip->on || UI_On || Loading || auto_sort_state || Edit_Mode || Waypoint_Edit_Mode || Waypoints_Always_Visible || Scaff_Edit_Mode || Scaffs_Always_Visible || MetaData_Edit_Mode || MetaData_Always_Visible || graphNamesOn)
+    if (Contig_Name_Labels->on || Scale_Bars->on || Tool_Tip->on || UI_On || Loading || auto_sort_state || Edit_Mode || Waypoint_Edit_Mode || Waypoints_Always_Visible || Scaff_Edit_Mode || Scaffs_Always_Visible || MetaData_Edit_Mode || MetaData_Always_Visible || graphNamesOn || pixel_discontinuity_gph)
     {
         f32 textNormalMat[16];
         f32 textRotMat[16];
@@ -4687,6 +4762,139 @@ Render() {
                         break;
                 }
             }
+        }
+
+        // Cut-threshold guide on pixel_discontinuity: horizontal line at threshold
+        // height, plus optional vertical slider when UI is off.
+        if (File_Loaded && pixel_discontinuity_gph)
+        {
+            graph *gph = pixel_discontinuity_gph;
+            UpdatePredictedCutCount(0, gph);
+            // Map-relative [0, 1]: this map's tallest peak and yellow max are both 1.
+            f32 t = my_Max(0.0f, my_Min(1.0f, auto_curation_state.auto_cut_threshold));
+
+            // Same world Y mapping as EditablePlot: y = ytop + scale * value
+            f32 factor1 = 1.0f / (2.0f * Camera_Position.z);
+            f32 factor2 = 2.0f / height;
+            f32 wy = (factor1 * (1.0f - (factor2 * (height - gph->base)))) + Camera_Position.y;
+            f32 plotScreenH = gph->scale * height * Camera_Position.z;
+            f32 track_bottom = ModelYToScreen(wy);
+            f32 track_top = ModelYToScreen(wy + gph->scale);
+            f32 lineY = ModelYToScreen(wy + gph->scale * t);
+            f32 mapLeft = ModelXToScreen(-0.5f);
+            f32 mapRight = ModelXToScreen(0.5f);
+
+            auto DrawQuad = [](quad_data *qd, u32 slot, f32 x0, f32 y0, f32 x1, f32 y1, nk_colorf col)
+            {
+                vertex vert[4];
+                vert[0].x = x0; vert[0].y = y0;
+                vert[1].x = x0; vert[1].y = y1;
+                vert[2].x = x1; vert[2].y = y1;
+                vert[3].x = x1; vert[3].y = y0;
+                glUniform4fv(Flat_Shader->colorLocation, 1, (GLfloat *)&col);
+                glBindBuffer(GL_ARRAY_BUFFER, qd->vbos[slot]);
+                glBufferSubData(GL_ARRAY_BUFFER, 0, 4 * sizeof(vertex), vert);
+                glBindVertexArray(qd->vaos[slot]);
+                glDrawRangeElements(GL_TRIANGLES, 0, 3, 6, GL_UNSIGNED_SHORT, NULL);
+            };
+
+            // Horizontal threshold line across the map at map-relative height t.
+            {
+                f32 half = my_Max(1.0f, 1.5f * Screen_Scale.y);
+                nk_colorf lineCol = {1.0f, 0.85f, 0.2f, 0.9f};
+                glUseProgram(Flat_Shader->shaderProgram);
+                glUniformMatrix4fv(Flat_Shader->matLocation, 1, GL_FALSE, textNormalMat);
+                DrawQuad(Edit_Mode_Data, 3,
+                    mapLeft, lineY - half,
+                    mapRight, lineY + half,
+                    lineCol);
+
+                // Mark predicted cut pixels on the contact diagonal and on the threshold line
+                nk_colorf markCol = {1.0f, 0.35f, 0.1f, 0.95f};
+                f32 tick = my_Max(4.0f, 6.0f * Screen_Scale.x);
+                f32 thin = my_Max(1.0f, 1.5f * Screen_Scale.x);
+                for (int loc : Predicted_Cut_Locs)
+                {
+                    if (loc < 0 || (u32)loc >= Number_of_Pixels_1D) continue;
+                    f32 frac = ((f32)loc + 0.5f) / (f32)Number_of_Pixels_1D;
+                    f32 sx = ModelXToScreen(frac - 0.5f);
+                    f32 sy = ModelYToScreen(0.5f - frac);
+
+                    // Diagonal crosshair at cut locus
+                    DrawQuad(Edit_Mode_Data, 4, sx - tick, sy - thin, sx + tick, sy + thin, markCol);
+                    DrawQuad(Edit_Mode_Data, 4, sx - thin, sy - tick, sx + thin, sy + tick, markCol);
+                    // Tick on the yellow threshold line
+                    DrawQuad(Edit_Mode_Data, 4, sx - thin, lineY - tick, sx + thin, lineY + tick, markCol);
+                }
+
+                char buff[64];
+                if (Predicted_Cut_Count >= 0)
+                {
+                    stbsp_snprintf(
+                        buff, sizeof(buff), "cut %.4f  (%d cuts)",
+                        auto_curation_state.auto_cut_threshold,
+                        Predicted_Cut_Count);
+                }
+                else
+                {
+                    stbsp_snprintf(buff, sizeof(buff), "cut %.4f", auto_curation_state.auto_cut_threshold);
+                }
+                fonsClearState(FontStash_Context);
+                fonsSetSize(FontStash_Context, 20.0f * Screen_Scale.x);
+                // Screen Y grows down: BOTTOM align places the label above the line.
+                fonsSetAlign(FontStash_Context, FONS_ALIGN_LEFT | FONS_ALIGN_BOTTOM);
+                fonsSetFont(FontStash_Context, Font_Bold);
+                fonsSetColor(FontStash_Context, FourFloatColorToU32(lineCol));
+                glUseProgram(UI_Shader->shaderProgram);
+                glUniformMatrix4fv(UI_Shader->matLocation, 1, GL_FALSE, textNormalMat);
+                f32 labelX = my_Max(mapLeft, 0.0f) + 10.0f * Screen_Scale.x;
+                fonsDrawText(FontStash_Context, labelX, lineY - half - 2.0f * Screen_Scale.y, buff, 0);
+            }
+
+            if (!UI_On && plotScreenH > 1.0f)
+            {
+                f32 track_w = 8.0f * Screen_Scale.x;
+                f32 knob_h = 14.0f * Screen_Scale.y;
+                f32 knob_w = 18.0f * Screen_Scale.x;
+                f32 hit_pad = 10.0f * Screen_Scale.x;
+                f32 track_x = my_Max(mapLeft, 0.0f) + 10.0f;
+
+                Cut_Threshold_Slider.visible = 1;
+                Cut_Threshold_Slider.x = track_x;
+                Cut_Threshold_Slider.top = track_top;
+                Cut_Threshold_Slider.bottom = track_bottom;
+                Cut_Threshold_Slider.width = track_w;
+                Cut_Threshold_Slider.hit_pad = hit_pad;
+
+                f32 knob_cy = lineY;
+                nk_colorf trackCol = {0.15f, 0.15f, 0.15f, 0.65f};
+                nk_colorf fillCol = {gph->colour.r, gph->colour.g, gph->colour.b, 0.85f};
+                nk_colorf knobCol = {1.0f, 1.0f, 1.0f, 0.95f};
+
+                glUseProgram(Flat_Shader->shaderProgram);
+                glUniformMatrix4fv(Flat_Shader->matLocation, 1, GL_FALSE, textNormalMat);
+
+                DrawQuad(Edit_Mode_Data, 0,
+                    track_x, track_top,
+                    track_x + track_w, track_bottom,
+                    trackCol);
+                DrawQuad(Edit_Mode_Data, 1,
+                    track_x, knob_cy,
+                    track_x + track_w, track_bottom,
+                    fillCol);
+                DrawQuad(Edit_Mode_Data, 2,
+                    track_x + 0.5f * track_w - 0.5f * knob_w, knob_cy - 0.5f * knob_h,
+                    track_x + 0.5f * track_w + 0.5f * knob_w, knob_cy + 0.5f * knob_h,
+                    knobCol);
+            }
+            else if (!Cut_Threshold_Slider.dragging)
+            {
+                Cut_Threshold_Slider.visible = 0;
+            }
+        }
+        else if (!Cut_Threshold_Slider.dragging)
+        {
+            Cut_Threshold_Slider.visible = 0;
         }
 
         if (File_Loaded && Contig_Name_Labels->on) // Contig Labels
@@ -6587,14 +6795,45 @@ adjust the gamma thus adjust the contrast
 */
 global_function
 void
+SetDefaultGammaControlPoints(void)
+{
+    Color_Maps->controlPoints[0] = -5.0f;
+    Color_Maps->controlPoints[1] = 0.5f;
+    Color_Maps->controlPoints[2] = 1.0f;
+}
+
+// Clamp to UI ranges; migrate legacy factory default (0, 0.5, 1) → (-5, 0.5, 1).
+global_function
+void
+NormalizeGammaControlPoints(void)
+{
+    if (Color_Maps->controlPoints[0] == 0.0f
+        && Color_Maps->controlPoints[1] == 0.5f
+        && Color_Maps->controlPoints[2] == 1.0f)
+    {
+        Color_Maps->controlPoints[0] = -5.0f;
+    }
+
+    Color_Maps->controlPoints[0] = my_Max(-5.0f, my_Min(1.0f, Color_Maps->controlPoints[0]));
+    Color_Maps->controlPoints[2] = my_Max(0.0f, my_Min(1.0f, Color_Maps->controlPoints[2]));
+    f32 midLo = my_Max(Color_Maps->controlPoints[0], -5.0f);
+    f32 midHi = my_Min(Color_Maps->controlPoints[2], 1.0f);
+    Color_Maps->controlPoints[1] = my_Min(my_Max(Color_Maps->controlPoints[1], midLo), midHi);
+}
+
+global_function
+void
 AdjustColorMap(s32 dir)
 {
     f32 unit = 0.05f;
     f32 delta = unit * (dir > 0 ? 1.0f : -1.0f);
+    // Mid UI range is [-5, 1]; also keep it between Min and Max.
+    f32 midLo = my_Max(Color_Maps->controlPoints[0], -5.0f);
+    f32 midHi = my_Min(Color_Maps->controlPoints[2], 1.0f);
 
     Color_Maps->controlPoints[1] = my_Max(
-        my_Min(Color_Maps->controlPoints[1] + delta, Color_Maps->controlPoints[2]), 
-        Color_Maps->controlPoints[0]
+        my_Min(Color_Maps->controlPoints[1] + delta, midHi),
+        midLo
     );
 
     glUseProgram(Contact_Matrix->shaderProgram);
@@ -6978,9 +7217,6 @@ global_variable
 libdeflate_compressor *
 Compressor;
 
-global_variable
-u08 Magic[] = {'p', 's', 't', 'm'};
-
 global_function
 FILE *
 TestFile(const char *fileName, u64 *fileSize = 0)
@@ -7004,14 +7240,14 @@ TestFile(const char *fileName, u64 *fileSize = 0)
                 fseek(file, 0, SEEK_SET);
             }
 
-            u08 magicTest[sizeof(Magic)];
+            u08 magicTest[sizeof(Map_File_Magic)];
 
             u32 bytesRead = (u32)fread(magicTest, 1, sizeof(magicTest), file);
             if (bytesRead == sizeof(magicTest))
             {
-                ForLoop(sizeof(Magic))
+                ForLoop(sizeof(Map_File_Magic))
                 {
-                    if (Magic[index] != magicTest[index]) 
+                    if (Map_File_Magic[index] != magicTest[index]) 
                     {
                         fclose(file);
                         file = 0;
@@ -7060,6 +7296,7 @@ add_graph_to_extensions(
     gph->scale = 0.0f;  // Will be set by push_extensions_to_opengl
     gph->base = 0.0f;
     gph->lineSize = 0.0f;
+    gph->plotStyle = GraphPlotStyle_Line;
     
     node->type = extension_graph;      // assign the gph to node
     node->extension = gph;
@@ -7207,6 +7444,7 @@ push_extensions_to_opengl(memory_arena *arena, u32 added_index = 0, f32 scale=-1
                     gph->scale = scale>0.f? scale : DefaultGraphScale;
                     gph->base = DefaultGraphBase;
                     gph->lineSize = DefaultGraphLineSize;
+                    gph->plotStyle = GraphPlotStyle_Line;
                     
                     // Set color and label based on extension name
                     if (strcmp((char*)gph->name, EXT_NAME_5P_TELOMERE) == 0) {
@@ -7238,9 +7476,12 @@ push_extensions_to_opengl(memory_arena *arena, u32 added_index = 0, f32 scale=-1
                     gph->shader->yScaleLocation = glGetUniformLocation(gph->shader->shaderProgram, "yscale");
                     gph->shader->yTopLocation = glGetUniformLocation(gph->shader->shaderProgram, "ytop");
                     gph->shader->lineSizeLocation = glGetUniformLocation(gph->shader->shaderProgram, "linewidth");
+                    gph->shader->plotStyleLocation = glGetUniformLocation(gph->shader->shaderProgram, "plotstyle");
+                    gph->shader->barHalfWidthLocation = glGetUniformLocation(gph->shader->shaderProgram, "barHalfWidth");
+                    glUniform1i(gph->shader->plotStyleLocation, (GLint)GraphPlotStyle_Line);
 
                     glUniform1i(glGetUniformLocation(gph->shader->shaderProgram, "pixrearrangelookup"), 3);
-                    glUniform1i(glGetUniformLocation(gph->shader->shaderProgram, "yvalues"), 4 + (s32)exIndex);
+                    glUniform1i(glGetUniformLocation(gph->shader->shaderProgram, "yvalues"), 4 + exIndex);
 
                     u32 nValues = Number_of_Pixels_1D;
                     auto* xValues = new f32[nValues]; // allocate memory for xValues, actually, x is the coordinate of the pixel
@@ -7269,6 +7510,17 @@ push_extensions_to_opengl(memory_arena *arena, u32 added_index = 0, f32 scale=-1
                         }
                         glBufferData(GL_TEXTURE_BUFFER, sizeof(f32) * nValues * 4, 0, GL_DYNAMIC_DRAW);
                         glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, yVal);
+                    }
+                    else if (strcmp((const char *)gph->name, "pixel_discontinuity") == 0)
+                    {
+                        auto* yValues = new f32[nValues]();
+                        ForLoop(Number_of_Pixels_1D)
+                        {
+                            xValues[index] = (f32)index;
+                        }
+                        glBufferData(GL_TEXTURE_BUFFER, sizeof(f32) * nValues, yValues, GL_DYNAMIC_DRAW);
+                        glTexBuffer(GL_TEXTURE_BUFFER, GL_R32F, yVal);
+                        delete[] yValues;
                     }
                     else
                     {
@@ -8182,7 +8434,7 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
         //     + (u32 compressed head length)
         //     + (u32 decompressed head length)
         //     + compressed header length
-        u32 currLocation = sizeof(Magic) + 8 + nBytesHeaderComp;
+        u32 currLocation = sizeof(Map_File_Magic) + 8 + nBytesHeaderComp;
         
         // locating the pointers to data of entries
         ForLoop((Number_of_Textures_1D + 1) * (Number_of_Textures_1D >> 1)) // loop through total number of the textures
@@ -8312,6 +8564,7 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
                                             gph->scale = 0.0f;  // Will be set by push_extensions_to_opengl
                                             gph->base = 0.0f;
                                             gph->lineSize = 0.0f;
+                                            gph->plotStyle = GraphPlotStyle_Line;
 
                                             node->type = type;      // assign the gph to node
                                             node->extension = gph;
@@ -8634,23 +8887,20 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
         // clear mem for textures
         textures_array_ptr->clear_textures();
         
-        // Push graph data into extensions
+        // Push graph data into extensions (dynamic cut_score filled when rendered)
+        Predicted_Cut_Count = -1;
+        Predicted_Cut_Map_Hash = 0;
+        Predicted_Cut_Track_Hash = 0;
         std::string graph_name = "pixel_discontinuity";
         bool is_pix_density_added = Extensions.is_graph_name_exist(graph_name);
         if (!is_pix_density_added) // pixel density not added
         {
             u32 added_num = Extensions.get_num_extensions();
-            u32* graph_data = new u32[Number_of_Pixels_1D];
-            f32 max_desity = 0.f;
-            for (auto& i : frag_cut_cal_ptr->hic_pixel_density_origin) max_desity = std::max(max_desity, i);
-            for (u32 i=0; i < Number_of_Pixels_1D; i ++)
-            {
-                graph_data[i] = (u32)(255 * (1.001f- frag_cut_cal_ptr->hic_pixel_density_origin[i] / max_desity));
-            }
+            u32* graph_data = new u32[Number_of_Pixels_1D]();
             add_graph_to_extensions(arena, (u32*)graph_name.c_str(), graph_data);
             delete[] graph_data;
             
-            push_extensions_to_opengl(arena, added_num, 0.05f); // push hic_pixel_density to opengl buffer
+            push_extensions_to_opengl(arena, added_num, 0.05f);
         }
         else 
         {
@@ -9028,9 +9278,7 @@ Setup()
         glActiveTexture(GL_TEXTURE0);
 
         Color_Maps->cpLocation = glGetUniformLocation(Contact_Matrix->shaderProgram, "controlpoints");
-        Color_Maps->controlPoints[0] = 0.0f;
-        Color_Maps->controlPoints[1] = 0.5f;
-        Color_Maps->controlPoints[2] = 1.0f;
+        SetDefaultGammaControlPoints();
         glUniform3fv( Color_Maps->cpLocation, 1, Color_Maps->controlPoints);
     }
 
@@ -9980,6 +10228,137 @@ void AutoCurationFromFragsOrder(
 }
 
 
+// Preview how many Pixel Cut breaks the current threshold would find (does not apply cuts),
+// and keep the pixel_discontinuity track buffer synced to the exact per-pixel cut score.
+global_function
+void
+UpdatePredictedCutCount(u08 force, graph *track_gph)
+{
+    if (!frag_cut_cal_ptr || !File_Loaded || !Contact_Matrix || !Contigs || !Map_State || !Number_of_Pixels_1D)
+    {
+        Predicted_Cut_Count = -1;
+        Predicted_Cut_Count_Threshold = -1.0f;
+        Predicted_Cut_Count_Contigs = 0;
+        Predicted_Cut_Map_Hash = 0;
+        Predicted_Cut_Track_Hash = 0;
+        Predicted_Cut_Score_Max = 1.0f;
+        Predicted_Cut_Locs.clear();
+        return;
+    }
+
+    u64 track_hash = 1469598103934665603ull;
+    u64 map_hash = 0;
+    {
+        auto mix = [](u64 &h, u32 v) { h = (h ^ v) * 1099511628211ull; };
+        for (u32 i = 0; i < Number_of_Pixels_1D; ++i)
+        {
+            mix(track_hash, Map_State->contigIds[i]);
+            mix(track_hash, Map_State->originalContigIds[i]);
+            mix(track_hash, Map_State->contigRelCoords[i]);
+        }
+        mix(track_hash, auto_curation_state.auto_cut_smallest_frag_size_in_pixel);
+        mix(track_hash, 7u); // map-relative [0,1] from scores in (0,1]; drawn max = 1
+        if (track_hash == 0) track_hash = 1;
+
+        map_hash = track_hash;
+        mix(map_hash, (u32)auto_curation_state.get_start());
+        mix(map_hash, (u32)auto_curation_state.get_end());
+    }
+
+    u08 need_locs = force
+        || Predicted_Cut_Count < 0
+        || Predicted_Cut_Count_Threshold != auto_curation_state.auto_cut_threshold
+        || Predicted_Cut_Count_Contigs != Contigs->numberOfContigs
+        || Predicted_Cut_Map_Hash != map_hash;
+
+    u08 need_track = track_gph
+        && track_gph->shader
+        && track_gph->shader->yValuesBuffer
+        && (force || Predicted_Cut_Track_Hash != track_hash);
+
+    if (!need_locs && !need_track)
+    {
+        return;
+    }
+
+    SelectArea selected_area;
+    auto_curation_state.get_selected_fragments(
+        selected_area,
+        Map_State,
+        Number_of_Pixels_1D,
+        Contigs);
+
+    glBindBuffer(GL_TEXTURE_BUFFER, Contact_Matrix->pixelRearrangmentLookupBuffer);
+    const u32 *mapped = (const u32 *)glMapBufferRange(
+        GL_TEXTURE_BUFFER, 0, Number_of_Pixels_1D * sizeof(u32), GL_MAP_READ_BIT);
+    if (!mapped)
+    {
+        Predicted_Cut_Count = -1;
+        Predicted_Cut_Locs.clear();
+        return;
+    }
+
+    std::vector<u32> pixel_rearrange_index(mapped, mapped + Number_of_Pixels_1D);
+    glUnmapBuffer(GL_TEXTURE_BUFFER);
+
+    // Score max for this map → UI/yellow use [0, 1] relative to it.
+    // Use the max score in (0, 1] only: values > 1 (peak-branch outliers) must not
+    // set the scale, or the real peaks sit below the yellow line at t = 1.
+    frag_cut_cal_ptr->smallest_frag_size_in_pixel =
+        auto_curation_state.auto_cut_smallest_frag_size_in_pixel;
+    frag_cut_cal_ptr->rearrange_hic_pixel_density(pixel_rearrange_index.data());
+    std::vector<f32> scores;
+    frag_cut_cal_ptr->get_cut_scores_pixel(Contigs, scores);
+    f32 score_max = 0.0f;
+    for (f32 s : scores)
+    {
+        if (s > 0.0f && s <= 1.0f) score_max = my_Max(score_max, s);
+    }
+    if (score_max < 1e-6f)
+    {
+        for (f32 s : scores) score_max = my_Max(score_max, s);
+    }
+    Predicted_Cut_Score_Max = my_Max(score_max, 1e-6f);
+    f32 absolute_threshold =
+        auto_curation_state.auto_cut_threshold * Predicted_Cut_Score_Max;
+
+    Predicted_Cut_Locs = frag_cut_cal_ptr->get_cut_locs_pixel(
+        auto_curation_state,
+        pixel_rearrange_index.data(),
+        Contigs,
+        &selected_area,
+        absolute_threshold);
+
+    Predicted_Cut_Count = (s32)Predicted_Cut_Locs.size();
+    Predicted_Cut_Count_Threshold = auto_curation_state.auto_cut_threshold;
+    Predicted_Cut_Count_Contigs = Contigs->numberOfContigs;
+    Predicted_Cut_Map_Hash = map_hash;
+
+    if (need_track)
+    {
+        f32 inv_max = 1.0f / Predicted_Cut_Score_Max;
+        std::vector<f32> yValues(Number_of_Pixels_1D, 0.0f);
+        for (u32 i = 0; i < Number_of_Pixels_1D && i < scores.size(); ++i)
+        {
+            // Peaks taller than the UI max sit on the top line (same as yellow at 1).
+            f32 disp = my_Max(0.0f, my_Min(1.0f, scores[i] * inv_max));
+            u32 realx = pixel_rearrange_index[i];
+            if (realx < Number_of_Pixels_1D)
+            {
+                yValues[realx] = disp;
+                if (track_gph->data)
+                {
+                    track_gph->data[realx] = (u32)(disp * 1000.0f + 0.5f);
+                }
+            }
+        }
+
+        glBindBuffer(GL_TEXTURE_BUFFER, track_gph->shader->yValuesBuffer);
+        glBufferSubData(GL_TEXTURE_BUFFER, 0, sizeof(f32) * Number_of_Pixels_1D, yValues.data());
+        Predicted_Cut_Track_Hash = track_hash;
+    }
+}
+
 global_function
 void
 auto_cut_func(
@@ -10005,6 +10384,8 @@ auto_cut_func(
         fmt::print(stdout, "[Pixel cut] restoring the cutted frags within the selected area: [{}, {}]\n", start, end);
         Map_State->restore_cutted_contigs( start, end, Number_of_Original_Contigs );
         UpdateContigsFromMapState();
+        Predicted_Cut_Count = -1;
+        Predicted_Cut_Track_Hash = 0;
         Redisplay = 1;
         return ;
     }
@@ -10019,11 +10400,32 @@ auto_cut_func(
             Contigs);
         glBindBuffer(GL_TEXTURE_BUFFER, Contact_Matrix->pixelRearrangmentLookupBuffer);
         const u32 *pixel_rearrange_index = (const u32 *)glMapBufferRange(GL_TEXTURE_BUFFER, 0, Number_of_Pixels_1D * sizeof(u32), GL_MAP_READ_BIT);
+
+        // UI threshold is map-relative [0, 1] (1 = this map's tallest peak).
+        frag_cut_cal_ptr->smallest_frag_size_in_pixel =
+            auto_curation_state.auto_cut_smallest_frag_size_in_pixel;
+        frag_cut_cal_ptr->rearrange_hic_pixel_density(pixel_rearrange_index);
+        std::vector<f32> scores;
+        frag_cut_cal_ptr->get_cut_scores_pixel(Contigs, scores);
+        f32 score_max = 0.0f;
+        for (f32 s : scores)
+        {
+            if (s > 0.0f && s <= 1.0f) score_max = my_Max(score_max, s);
+        }
+        if (score_max < 1e-6f)
+        {
+            for (f32 s : scores) score_max = my_Max(score_max, s);
+        }
+        Predicted_Cut_Score_Max = my_Max(score_max, 1e-6f);
+        f32 absolute_threshold =
+            auto_curation_state.auto_cut_threshold * Predicted_Cut_Score_Max;
+
         std::vector<int> cut_locs_pixel = frag_cut_cal_ptr->get_cut_locs_pixel(
             auto_curation_state, 
-            pixel_rearrange_index, // pixel_rearrangement_buffer
+            pixel_rearrange_index,
             Contigs,
-            &selected_area
+            &selected_area,
+            absolute_threshold
         );
         glUnmapBuffer(GL_TEXTURE_BUFFER);
         
@@ -10033,6 +10435,9 @@ auto_cut_func(
         
         // cut the contigs
         cut_frags(cut_locs_pixel);
+        Predicted_Cut_Count = -1; // force preview refresh after cuts change the map
+        Predicted_Cut_Track_Hash = 0;
+        Predicted_Cut_Locs.clear();
     }
 
     // AI cutting
@@ -10791,6 +11196,20 @@ global_variable
 u32
 GatheringTextInput = 0;
 
+// True while any Nuklear text field / property box is being edited, so arrow
+// keys must keep moving the text cursor instead of acting as map shortcuts.
+global_function
+u08
+NK_TextEditActive(void)
+{
+    if (!NK_Context) return 0;
+    for (nk_window *win = NK_Context->begin; win; win = win->next)
+    {
+        if (win->edit.active || win->property.active) return 1;
+    }
+    return 0;
+}
+
 global_function
 void
 BeginEditSession(void)
@@ -11089,6 +11508,17 @@ KeyBoard(GLFWwindow* window, s32 key, s32 scancode, s32 action, s32 mods)
             else if (key == GLFW_KEY_ESCAPE)
             {
                 Deferred_Close_UI = 1;
+            }
+            else if ((key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT)
+                && action != GLFW_RELEASE
+                && File_Loaded && Contact_Matrix && Color_Maps
+                && !NK_TextEditActive())
+            {
+                // Same gamma Mid shortcut as with the menu hidden. Invalidate the cached
+                // UI commands rather than setting Redisplay: a bare Redisplay would render
+                // the map with an already-cleared Nuklear buffer and drop the menu.
+                AdjustColorMap(key == GLFW_KEY_LEFT ? -1 : 1);
+                ++NK_Device->lastContextMemory[0];
             }
             else if (action != GLFW_RELEASE && !GatheringTextInput)
             {
@@ -12203,18 +12633,6 @@ SetSaveStatePaths()
     
 }
 
-global_variable
-u08
-SaveState_Magic[5] = {'p', 't', 's', 'x', 3};
-
-global_variable
-u08
-SaveState_Magic_Tail_Auto = 2;
-
-global_variable
-u08
-SaveState_Magic_Tail_Manual = 3;
-
 global_function
 u08
 ValidateSaveStateMagic(u08 *magicTest, u08 expectedTail)
@@ -12979,6 +13397,8 @@ LoadState(u64 headerHash, char *path)
                 }
                 nBytesRead += 12;
 
+                // Old saves used Min=0; new default is -5.
+                NormalizeGammaControlPoints();
                 glUseProgram(Contact_Matrix->shaderProgram);
                 glUniform3fv(Color_Maps->cpLocation, 1, Color_Maps->controlPoints);
             }
@@ -13857,10 +14277,7 @@ restore_initial_state()
 
     // gamma
     {
-        Color_Maps->controlPoints[0] = 0.0f;
-        Color_Maps->controlPoints[1] = 0.5f;
-        Color_Maps->controlPoints[2] = 1.0f;
-
+        SetDefaultGammaControlPoints();
         glUseProgram(Contact_Matrix->shaderProgram);
         glUniform3fv(Color_Maps->cpLocation, 1, Color_Maps->controlPoints);
     }
@@ -15316,7 +15733,7 @@ MainArgs
                                 
                                 nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30.0f, 1);
 
-                                nk_label(NK_Context, "Cut threshold (default: 0.05)", NK_TEXT_LEFT);
+                                nk_label(NK_Context, "Cut threshold (0-1 vs map max peak; default: 0.05)", NK_TEXT_LEFT);
                                 nk_edit_string_zero_terminated(
                                     NK_Context, 
                                     NK_EDIT_FIELD, 
@@ -15809,39 +16226,67 @@ MainArgs
 
 
 
-                    nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30.0f, 2);
-                    nk_label(NK_Context, "Gamma Min", NK_TEXT_LEFT);
-                    s32 slider1 = nk_slider_float(NK_Context, 0, Color_Maps->controlPoints, 1.0f, 0.001f);
-                    if (slider1)
+                    // Mid always visible; Min/Max tucked in a collapsed dropdown.
                     {
-                        Color_Maps->controlPoints[0] = my_Min(Color_Maps->controlPoints[0], Color_Maps->controlPoints[2]);
-                    }
+                        int showButtonsWas = NK_Context->style.slider.show_buttons;
+                        NK_Context->style.slider.show_buttons = nk_true;
 
-                    nk_label(NK_Context, "Gamma Mid", NK_TEXT_LEFT);
-                    s32 slider2 = nk_slider_float(NK_Context, 0, Color_Maps->controlPoints + 1, 1.0f, 0.001f);
+                        f32 gammaRowRatio[] = {0.22f, 0.58f, 0.20f};
+                        nk_layout_row(NK_Context, NK_DYNAMIC, Screen_Scale.y * 30.0f, 3, gammaRowRatio);
 
-                    nk_label(NK_Context, "Gamma Max", NK_TEXT_LEFT);
-                    s32 slider3 = nk_slider_float(NK_Context, 0, Color_Maps->controlPoints + 2, 1.0f, 0.001f);
-                    if (slider3)
-                    {
-                        Color_Maps->controlPoints[2] = my_Max(Color_Maps->controlPoints[2], Color_Maps->controlPoints[0]);
-                    }
+                        nk_label(NK_Context, "Gamma Mid", NK_TEXT_LEFT);
+                        s32 slider2 = nk_slider_float(NK_Context, -5.0f, Color_Maps->controlPoints + 1, 1.0f, 0.05f);
+                        nk_labelf(NK_Context, NK_TEXT_RIGHT, "%.2f", Color_Maps->controlPoints[1]);
 
-                    // add a row 
-                    nk_layout_row_static(NK_Context, Screen_Scale.y * 30.0f, (s32)(Screen_Scale.x * 180), 3);
-                    s32 defaultGamma = nk_button_label(NK_Context, "Default Gamma");
-                    if (defaultGamma)
-                    {
-                        Color_Maps->controlPoints[0] = 0.0f;
-                        Color_Maps->controlPoints[1] = 0.5f;
-                        Color_Maps->controlPoints[2] = 1.0f;
-                    }
-                   
-                    if (slider1 || slider2 || slider3 || defaultGamma)
-                    {
-                        Color_Maps->controlPoints[1] = my_Min(my_Max(Color_Maps->controlPoints[1], Color_Maps->controlPoints[0]), Color_Maps->controlPoints[2]);
-                        glUseProgram(Contact_Matrix->shaderProgram);
-                        glUniform3fv( Color_Maps->cpLocation, 1, Color_Maps->controlPoints);
+                        s32 slider1 = 0;
+                        s32 slider3 = 0;
+                        nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 25.0f, 1);
+                        nk_labelf(
+                            NK_Context, NK_TEXT_LEFT,
+                            "Min %.2f   Max %.2f",
+                            Color_Maps->controlPoints[0],
+                            Color_Maps->controlPoints[2]);
+                        nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30.0f, 1);
+                        if (nk_tree_push(NK_Context, NK_TREE_TAB, "Gamma Min / Max", NK_MINIMIZED))
+                        {
+                            nk_layout_row(NK_Context, NK_DYNAMIC, Screen_Scale.y * 30.0f, 3, gammaRowRatio);
+
+                            nk_label(NK_Context, "Gamma Min", NK_TEXT_LEFT);
+                            slider1 = nk_slider_float(NK_Context, -5.0f, Color_Maps->controlPoints, 1.0f, 0.05f);
+                            nk_labelf(NK_Context, NK_TEXT_RIGHT, "%.2f", Color_Maps->controlPoints[0]);
+                            if (slider1)
+                            {
+                                Color_Maps->controlPoints[0] = my_Min(Color_Maps->controlPoints[0], Color_Maps->controlPoints[2]);
+                            }
+
+                            nk_label(NK_Context, "Gamma Max", NK_TEXT_LEFT);
+                            slider3 = nk_slider_float(NK_Context, 0.0f, Color_Maps->controlPoints + 2, 1.0f, 0.01f);
+                            nk_labelf(NK_Context, NK_TEXT_RIGHT, "%.2f", Color_Maps->controlPoints[2]);
+                            if (slider3)
+                            {
+                                Color_Maps->controlPoints[2] = my_Max(Color_Maps->controlPoints[2], Color_Maps->controlPoints[0]);
+                            }
+
+                            nk_tree_pop(NK_Context);
+                        }
+
+                        NK_Context->style.slider.show_buttons = showButtonsWas;
+
+                        nk_layout_row_static(NK_Context, Screen_Scale.y * 30.0f, (s32)(Screen_Scale.x * 180), 3);
+                        s32 defaultGamma = nk_button_label(NK_Context, "Default Gamma");
+                        if (defaultGamma)
+                        {
+                            SetDefaultGammaControlPoints();
+                        }
+
+                        if (slider1 || slider2 || slider3 || defaultGamma)
+                        {
+                            f32 midLo = my_Max(Color_Maps->controlPoints[0], -5.0f);
+                            f32 midHi = my_Min(Color_Maps->controlPoints[2], 1.0f);
+                            Color_Maps->controlPoints[1] = my_Min(my_Max(Color_Maps->controlPoints[1], midLo), midHi);
+                            glUseProgram(Contact_Matrix->shaderProgram);
+                            glUniform3fv(Color_Maps->cpLocation, 1, Color_Maps->controlPoints);
+                        }
                     }
 
                     f32 ratio[] = {0.23f, 0.32f, NK_UNDEFINED};
@@ -16249,20 +16694,88 @@ MainArgs
                                                     
                                                     bounds = nk_widget_bounds(NK_Context);
                                                     gph->on = nk_check_label(NK_Context, buff, (s32)gph->on) ? 1 : 0;
-                                                    if (nk_contextual_begin(NK_Context, 0, nk_vec2(Screen_Scale.x * 320, Screen_Scale.y * 340), bounds))
+                                                    if (nk_contextual_begin(NK_Context, 0, nk_vec2(Screen_Scale.x * 420, Screen_Scale.y * 500), bounds))
                                                     {
                                                         struct nk_colorf colour = gph->colour;
+                                                        const f32 row_h = Screen_Scale.y * 30.0f;
+                                                        // Same full-width slider as before, with a typed value row underneath.
+                                                        auto SliderWithEdit = [&](f32 min_v, f32 *val, f32 max_v, f32 slider_step, f32 prop_step)
+                                                        {
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
+                                                            nk_slider_float(NK_Context, min_v, val, max_v, slider_step);
+                                                            nk_property_float(NK_Context, "#Value:", min_v, val, max_v, prop_step, prop_step);
+                                                        };
 
-                                                        nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 330, 2);
+                                                        nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 490, 2);
                                                         nk_group_begin(NK_Context, "...1", 0);
                                                         {
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
                                                             nk_label(NK_Context, "Plot Colour", NK_TEXT_CENTERED);
 
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 200, 1);
+                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 180, 1);
                                                             colour = nk_color_picker(NK_Context, colour, NK_RGBA);
 
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            int ri = (int)(colour.r * 255.0f + 0.5f);
+                                                            int gi = (int)(colour.g * 255.0f + 0.5f);
+                                                            int bi = (int)(colour.b * 255.0f + 0.5f);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
+                                                            nk_property_int(NK_Context, "R:", 0, &ri, 255, 1, 1);
+                                                            nk_property_int(NK_Context, "G:", 0, &gi, 255, 1, 1);
+                                                            nk_property_int(NK_Context, "B:", 0, &bi, 255, 1, 1);
+                                                            colour.r = (f32)ri / 255.0f;
+                                                            colour.g = (f32)gi / 255.0f;
+                                                            colour.b = (f32)bi / 255.0f;
+
+                                                            static char plot_hex_buf[16] = "#1ACCCC";
+                                                            static graph *plot_hex_gph = nullptr;
+                                                            static nk_colorf plot_hex_last = {0, 0, 0, 0};
+                                                            auto HexFromColour = [](nk_colorf c, char *out, size_t n)
+                                                            {
+                                                                stbsp_snprintf(
+                                                                    out, (int)n, "#%02X%02X%02X",
+                                                                    (int)(c.r * 255.0f + 0.5f),
+                                                                    (int)(c.g * 255.0f + 0.5f),
+                                                                    (int)(c.b * 255.0f + 0.5f));
+                                                            };
+                                                            if (plot_hex_gph != gph)
+                                                            {
+                                                                plot_hex_gph = gph;
+                                                                HexFromColour(colour, plot_hex_buf, sizeof(plot_hex_buf));
+                                                                plot_hex_last = colour;
+                                                            }
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
+                                                            nk_flags hex_edit = nk_edit_string_zero_terminated(
+                                                                NK_Context,
+                                                                NK_EDIT_FIELD | NK_EDIT_SIG_ENTER,
+                                                                plot_hex_buf,
+                                                                (int)sizeof(plot_hex_buf),
+                                                                nk_filter_default);
+                                                            if (hex_edit & NK_EDIT_COMMITED)
+                                                            {
+                                                                const char *p = plot_hex_buf;
+                                                                if (*p == '#') ++p;
+                                                                unsigned int rgb = 0;
+                                                                if (sscanf(p, "%06x", &rgb) == 1 || sscanf(p, "%06X", &rgb) == 1)
+                                                                {
+                                                                    colour.r = (f32)((rgb >> 16) & 0xFF) / 255.0f;
+                                                                    colour.g = (f32)((rgb >> 8) & 0xFF) / 255.0f;
+                                                                    colour.b = (f32)(rgb & 0xFF) / 255.0f;
+                                                                    HexFromColour(colour, plot_hex_buf, sizeof(plot_hex_buf));
+                                                                    plot_hex_last = colour;
+                                                                }
+                                                            }
+                                                            else if (!(hex_edit & NK_EDIT_ACTIVE))
+                                                            {
+                                                                if (colour.r != plot_hex_last.r ||
+                                                                    colour.g != plot_hex_last.g ||
+                                                                    colour.b != plot_hex_last.b)
+                                                                {
+                                                                    HexFromColour(colour, plot_hex_buf, sizeof(plot_hex_buf));
+                                                                    plot_hex_last = colour;
+                                                                }
+                                                            }
+
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
                                                             if (nk_button_label(NK_Context, "Default"))
                                                             {
                                                                 linkage_colour groupColour;
@@ -16274,11 +16787,13 @@ MainArgs
                                                                 {
                                                                     colour = DefaultGraphColour;
                                                                 }
+                                                                HexFromColour(colour, plot_hex_buf, sizeof(plot_hex_buf));
+                                                                plot_hex_last = colour;
                                                             }
 
                                                             gph->colour = colour;
 
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
                                                             gph->nameOn = nk_check_label(NK_Context, "Label", (s32)gph->nameOn) ? 1 : 0;
 
                                                             nk_group_end(NK_Context);
@@ -16286,17 +16801,28 @@ MainArgs
                                             
                                                         nk_group_begin(NK_Context, "...2", 0);
                                                         {
-                                                            nk_layout_row_dynamic(NK_Context, Screen_Scale.y * 30, 1);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
                                                             nk_label(NK_Context, "Plot Height", NK_TEXT_CENTERED);
-                                                            nk_slider_float(NK_Context, -16.0f * DefaultGraphBase, &gph->base, 32.0f * DefaultGraphBase, 16.0f);
+                                                            SliderWithEdit(-16.0f * DefaultGraphBase, &gph->base, 32.0f * DefaultGraphBase, 16.0f, 1.0f);
                                                             if (nk_button_label(NK_Context, "Default")) gph->base = DefaultGraphBase;
 
                                                             nk_label(NK_Context, "Plot Scale", NK_TEXT_CENTERED);
-                                                            nk_slider_float(NK_Context, 0, &gph->scale, 8.0f * DefaultGraphScale, 0.005f);
+                                                            SliderWithEdit(0.0f, &gph->scale, 8.0f * DefaultGraphScale, 0.005f, 0.001f);
                                                             if (nk_button_label(NK_Context, "Default")) gph->scale = DefaultGraphScale;
 
-                                                            nk_label(NK_Context, "Line Width", NK_TEXT_CENTERED);
-                                                            nk_slider_float(NK_Context, 0.1f, &gph->lineSize, 2.0f * DefaultGraphLineSize, 0.001f);
+                                                            nk_label(NK_Context, "Style", NK_TEXT_CENTERED);
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 2);
+                                                            if (nk_option_label(NK_Context, "Line", gph->plotStyle == GraphPlotStyle_Line))
+                                                                gph->plotStyle = GraphPlotStyle_Line;
+                                                            if (nk_option_label(NK_Context, "Bar", gph->plotStyle == GraphPlotStyle_Bar))
+                                                                gph->plotStyle = GraphPlotStyle_Bar;
+
+                                                            nk_layout_row_dynamic(NK_Context, row_h, 1);
+                                                            nk_label(
+                                                                NK_Context,
+                                                                gph->plotStyle == GraphPlotStyle_Bar ? "Bar Width" : "Line Width",
+                                                                NK_TEXT_CENTERED);
+                                                            SliderWithEdit(0.1f, &gph->lineSize, 2.0f * DefaultGraphLineSize, 0.001f, 0.001f);
                                                             if (nk_button_label(NK_Context, "Default")) gph->lineSize = DefaultGraphLineSize;
 
                                                             nk_group_end(NK_Context);

@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.17)
 project(PretextView VERSION "1.1.0")
-# User-visible version (window title, macOS CFBundleShortVersionString); keep in sync with PretextView.cpp
-set(PRETEXTVIEW_APP_VERSION_STRING "1.1.0-beta")
+# User-visible pre-release label (window title, CFBundleShortVersionString, .app / DMG name).
+# Keep in sync with src/PretextViewConstants.h.
+# Each pre-release MUST use a new unique suffix (1.1.0a, 1.1.0b, …) — never reuse beta/gamma/etc.
+set(PRETEXTVIEW_APP_VERSION_STRING "1.1.0a")
 
 
 option(FORCE_MAC_X86 "Force macOS x86_64 build" OFF)
@@ -18,6 +20,12 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)  
 
 set(target_name PretextViewAI)
+# macOS Finder shows this folder name; include the version so builds are distinguishable.
+if(APPLE)
+    set(app_bundle_name "${target_name}-${PRETEXTVIEW_APP_VERSION_STRING}")
+else()
+    set(app_bundle_name "${target_name}")
+endif()
 
 
 
@@ -190,9 +198,16 @@ else()
     add_executable( ${target_name} MACOSX_BUNDLE PretextView.cpp src/linkage.cpp )
     set_target_properties(
         ${target_name} PROPERTIES
+        OUTPUT_NAME "${app_bundle_name}"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/Info.plist"
+        MACOSX_BUNDLE_BUNDLE_NAME "${app_bundle_name}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PRETEXTVIEW_APP_VERSION_STRING}"
     )
 endif()
+target_compile_definitions(
+    ${target_name} PRIVATE
+    PRETEXTVIEW_BUNDLE_NAME="${app_bundle_name}"
+)
 
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_definitions(${target_name} PRIVATE DEBUG)
@@ -327,7 +342,8 @@ file(GLOB aimodel_files "${CMAKE_CURRENT_SOURCE_DIR}/ai_model/*")
 file(GLOB torch_copy_libs "${TORCH_INSTALL_PREFIX}/lib/*")
 if (APPLE)
     execute_process(
-        COMMAND bash ${CMAKE_SOURCE_DIR}/make_macos_app_plist.sh "${PRETEXTVIEW_APP_VERSION_STRING}"
+        COMMAND bash ${CMAKE_SOURCE_DIR}/make_macos_app_plist.sh
+                "${PRETEXTVIEW_APP_VERSION_STRING}" "${app_bundle_name}"
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         RESULT_VARIABLE result
         OUTPUT_VARIABLE output
@@ -338,17 +354,17 @@ endif()
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     message(STATUS "Debug on ${CMAKE_SYSTEM_NAME} - ${ARCH_TYPE}.")
     if (APPLE)
-        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist" DESTINATION "${target_name}.app/Contents")
-        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/icon.icns" DESTINATION "${target_name}.app/Contents/Resources" )
+        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist" DESTINATION "${app_bundle_name}.app/Contents")
+        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/icon.icns" DESTINATION "${app_bundle_name}.app/Contents/Resources" )
         if (WITH_TORCH)
-            file(COPY ${aimodel_files} DESTINATION "${target_name}.app/Contents/Resources/ai_model")
+            file(COPY ${aimodel_files} DESTINATION "${app_bundle_name}.app/Contents/Resources/ai_model")
         endif()
     endif()
 endif()
 
 if(APPLE)
     # set the shared/dynamic library path for the installed binary
-    message(STATUS "[Cmake Install]: Mac")
+    message(STATUS "[Cmake Install]: Mac (${app_bundle_name}.app)")
     set_target_properties(
         ${target_name} 
         PROPERTIES 
@@ -360,43 +376,41 @@ if(APPLE)
     install(TARGETS ${target_name}
             BUNDLE DESTINATION .
             COMPONENT Runtime)  
-    # install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
-    #         DESTINATION "${target_name}.app/Contents")
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/icon.icns"
-            DESTINATION "${target_name}.app/Contents/Resources" )
+            DESTINATION "${app_bundle_name}.app/Contents/Resources" )
     install(
         FILES ${lib_deflate_real}
-        DESTINATION "${target_name}.app/Contents/Frameworks")
+        DESTINATION "${app_bundle_name}.app/Contents/Frameworks")
     # Install libfmt dylib - get the real file path
     get_filename_component(lib_fmt_real ${lib_fmt} REALPATH)
     install(
         FILES ${lib_fmt_real}
-        DESTINATION "${target_name}.app/Contents/Frameworks")
+        DESTINATION "${app_bundle_name}.app/Contents/Frameworks")
     # Create symlink for libfmt.11.dylib during install
     get_filename_component(lib_fmt_realname ${lib_fmt_real} NAME)
     install(CODE "
         execute_process(
             COMMAND ln -sf ${lib_fmt_realname} libfmt.11.dylib
-            WORKING_DIRECTORY \${CMAKE_INSTALL_PREFIX}/${target_name}.app/Contents/Frameworks
+            WORKING_DIRECTORY \${CMAKE_INSTALL_PREFIX}/${app_bundle_name}.app/Contents/Frameworks
         )
         execute_process(
             COMMAND install_name_tool -id @rpath/libfmt.11.dylib ${lib_fmt_realname}
-            WORKING_DIRECTORY \${CMAKE_INSTALL_PREFIX}/${target_name}.app/Contents/Frameworks
+            WORKING_DIRECTORY \${CMAKE_INSTALL_PREFIX}/${app_bundle_name}.app/Contents/Frameworks
         )
     ")
     if (WITH_TORCH)
         install(FILES ${torch_copy_libs}
-                DESTINATION "${target_name}.app/Contents/Frameworks" )
+                DESTINATION "${app_bundle_name}.app/Contents/Frameworks" )
         install(FILES ${aimodel_files}
-                DESTINATION "${target_name}.app/Contents/Resources/ai_model" )
+                DESTINATION "${app_bundle_name}.app/Contents/Resources/ai_model" )
     endif()
     if (PYTHON_SCOPED_INTERPRETER)
         install(
             FILES ${PYTHON_LIB_PATH}
-            DESTINATION "${target_name}.app/Contents/Frameworks" )
+            DESTINATION "${app_bundle_name}.app/Contents/Frameworks" )
         install(
             FILES ${CMAKE_CURRENT_SOURCE_DIR}/python/frag_cluster/kmeans_utils.py
-            DESTINATION "${target_name}.app/Contents/Resources" )
+            DESTINATION "${app_bundle_name}.app/Contents/Resources" )
     endif ()
 elseif(UNIX AND NOT APPLE) # Linux
     message(STATUS "[Cmake Install]: Linux")
@@ -459,7 +473,7 @@ endif()
 # ==== CPack: installation package ====
 include(InstallRequiredSystemLibraries)
 set(CPACK_PACKAGE_NAME ${target_name})
-# Match installer/DMG name to user-visible version (e.g. PretextViewAI-1.1.0-beta-Darwin-x86_64.dmg)
+# Match installer/DMG name to user-visible version (e.g. PretextViewAI-1.1.0a-Darwin-arm64.dmg)
 set(CPACK_PACKAGE_VERSION "${PRETEXTVIEW_APP_VERSION_STRING}")
 set(CPACK_PACKAGE_DIRECTORY ${CMAKE_BINARY_DIR})
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/sanger-tol/PretextView")
@@ -469,7 +483,7 @@ set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENCE.txt")
 if(${CMAKE_SYSTEM_NAME} STREQUAL "Darwin") # macOS
     message(STATUS "[CPack]: Generate on Mac")
     set(CPACK_GENERATOR "DragNDrop")
-    set(CPACK_DMG_VOLUME_NAME "${target_name} Installer")
+    set(CPACK_DMG_VOLUME_NAME "${app_bundle_name}")
     set(CPACK_DMG_FORMAT "UDZO") 
 elseif(${CMAKE_SYSTEM_NAME} STREQUAL "Linux") # Linux (Ubuntu)
     message(STATUS "[CPack]: Generate on Linux")
