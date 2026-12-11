@@ -236,8 +236,11 @@ public:
                 // >= so a peak whose score equals the threshold (e.g. map-relative
                 // yellow at 1.0 = max peak) still counts as a cut.
                 if (
-                    (avgBefore - current_window >= avgBefore * threshold && avgAfter - current_window >= avgAfter * threshold) ||
-                    (current_window - avgBefore >= avgBefore * threshold && current_window - avgAfter  >= avgAfter * threshold)
+                    (avgBefore > 0.0f || avgAfter > 0.0f || current_window > 0.0f) &&
+                    (
+                        (avgBefore - current_window >= avgBefore * threshold && avgAfter - current_window >= avgAfter * threshold) ||
+                        (current_window - avgBefore >= avgBefore * threshold && current_window - avgAfter >= avgAfter * threshold)
+                    )
                 ) 
                 {   
                     u08 min_flag = avgBefore > current_window;  
