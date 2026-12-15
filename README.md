@@ -139,9 +139,24 @@ In the main GUI:
 When a map is loaded, PretextView keeps a **`pixel_discontinuity`** extension track whose height is the same per-pixel **cut score** used by Pixel Cut (not raw Hi-C density).
 
 - The track is scaled so this map’s tallest peak is drawn at **1**.
-- A **yellow horizontal guide** shows the current cut threshold on that scale; the label reports the threshold and how many cuts it would produce.
-- With the UI closed, a vertical slider beside the track can drag the threshold; predicted cut loci are marked on the diagonal and on the yellow line.
 - Enable the track under **Extensions** in the main GUI (same as other graph tracks).
+
+### Cut-threshold slider (how to use)
+Use this to preview where Pixel Cut would break before you run the cut.
+
+1. Turn on **`pixel_discontinuity`** under **Extensions**.
+2. Close the main GUI (`Esc`) so you are on the map view — the vertical slider only appears when the UI is off.
+3. On the left of the track you get a **vertical slider** (dark track + white knob). Drag the knob:
+   - **Up** → higher threshold (fewer cuts; yellow line moves toward the peak tops).
+   - **Down** → lower threshold (more cuts).
+4. A **yellow horizontal line** tracks the threshold across the map. The label above it shows `cut <value>  (N cuts)`.
+5. **Orange marks** show predicted cut loci on the contact diagonal and as ticks on the yellow line. These are a preview only — nothing is cut until you run Pixel Cut.
+6. When the threshold looks right:
+   - Main GUI → left-click **Pixel Cut** for a global cut, or
+   - Select sort area (`F`) → select a region → `C` to cut that selection.
+7. You can also nudge the same threshold with `Up` / `Down` in Select sort area mode, or type it in the Pixel Cut settings popup (right-click **Pixel Cut**).
+
+Scale reminder: threshold is **map-relative** `[0, 1]`; `1` is this map’s tallest cut-score peak.
 
 ## Gamma (colour-map transfer)
 
