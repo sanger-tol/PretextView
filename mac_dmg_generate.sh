@@ -3,7 +3,7 @@
 
 # Create a DMG file for a macOS application
 # Bundle name must match CMake app_bundle_name (PretextViewAI-<version>.app).
-APP_BUNDLE="${1:-PretextViewAI-1.1.0a.app}"
+APP_BUNDLE="${1:-PretextViewAI-1.1.0.app}"
 APP_BASE="${APP_BUNDLE%.app}"
 
 create-dmg \

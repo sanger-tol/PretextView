@@ -32,7 +32,7 @@ PretextView is a desktop application for viewing pretext contact maps.<br/>
 - `G`: toggle the gap track.
 - `Shift+S`: toggle scaffolds always visible (outside Edit mode and Select sort area mode).
 - `Up` / `Down`: change the color map.
-- `Left` / `Right`: decrease / increase the Gamma mid (default: 0.5).
+- `Left` / `Right`: decrease / increase **Gamma Mid** (works with the main menu open too). Mid defaults to `0.5` and can go as low as the current Gamma Min (default Min: `-5`).
 - `Ctrl+=` / `Ctrl+-` / `Ctrl+0`: increase, decrease, or reset the on-screen help text size.
 - `Alt+Enter`: toggle fullscreen.
 
@@ -129,13 +129,34 @@ Usage, first endter the main GUI:
 Usage:
 In the main GUI:
   - **Right click** the `Pixel Cut` button to open cut settings,
-    - `Cut threshold`: the smaller, the more likely to break one contig at the discontinuous locations.
-    - `Pixel_mean window size`: length of range from diagonl line, which is considered to calculate the HiC density.
+    - `Cut threshold` (default: `0.05`): **map-relative** value in `[0, 1]`. On each map, `1` is the tallest cut-score peak; the algorithm uses `threshold × map_max_peak`. Lower values cut more readily at discontinuities.
+    - `Pixel_mean window size`: length of range from the diagonal used to estimate local Hi-C density.
     - `Smallest frag size`: the smallest fragment length that can be generated.
   - **Left click** the `Pixel Cut` button: cut all the scaffolds/contigs globally.
+  - In **Select sort area** mode (`F`), `C` cuts only the selection; `Up` / `Down` nudge the cut threshold.
 
+### `pixel_discontinuity` track
+When a map is loaded, PretextView keeps a **`pixel_discontinuity`** extension track whose height is the same per-pixel **cut score** used by Pixel Cut (not raw Hi-C density).
 
+- The track is scaled so this map’s tallest peak is drawn at **1**.
+- A **yellow horizontal guide** shows the current cut threshold on that scale; the label reports the threshold and how many cuts it would produce.
+- With the UI closed, a vertical slider beside the track can drag the threshold; predicted cut loci are marked on the diagonal and on the yellow line.
+- Enable the track under **Extensions** in the main GUI (same as other graph tracks).
 
+## Gamma (colour-map transfer)
+
+Hi-C colour intensity uses three control points: **Min**, **Mid**, **Max**.
+
+| Control | Default | Range (UI) | Notes |
+|---------|---------|------------|--------|
+| Gamma Min | `-5` | `[-5, 1]` | Negative Min expands dark detail. Older savestates with legacy `(0, 0.5, 1)` are migrated to Min `-5`. |
+| Gamma Mid | `0.5` | between Min and Max (Mid can go down to `-5`) | Primary day-to-day control; `Left` / `Right` adjust Mid. |
+| Gamma Max | `1` | `[0, 1]` | |
+
+In the main GUI:
+- **Gamma Mid** is always visible (slider + value).
+- **Gamma Min / Max** sit in a collapsed tree; expand to fine-tune.
+- **Default Gamma** restores Min `-5`, Mid `0.5`, Max `1`.
 
 ## User Profile
 
@@ -144,6 +165,11 @@ Click the `User Profile` button in main GUI.
 <img src="doc/image_user_profile.png" alt="" width="600">
 
 Set the `Meta tags`, `Background Color`, `Color Map`(HiC figure), `Extension settings` and the `Colour Selected Area`.
+
+### Extensions (graph tracks)
+Right-click a graph name under **Extensions** to edit that track:
+- **Plot Colour**: colour picker, plus **R / G / B** (0–255) and `#RRGGBB` hex (Enter to apply).
+- **Plot Height / Scale**, **Style** (`Line` or `Bar`), and **Line / Bar Width** (full-width slider plus typed value).
 
 
 # Saving
@@ -207,7 +233,7 @@ Application will be installed to the 'app' folder in the source directory.
 ```bash
 xattr -d com.apple.quarantine /path/to/the/downloaded/dmg/file
 ```
-to remove the **quarantine** and then unmount and re-mount the dmg file. And then try to open the versioned app (e.g. `PretextViewAI-1.1.0a.app`).
+to remove the **quarantine** and then unmount and re-mount the dmg file. And then try to open the versioned app (e.g. `PretextViewAI-1.1.0.app`).
 
 
 # Details of sorting algorithm

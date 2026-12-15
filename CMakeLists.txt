@@ -1,9 +1,8 @@
 cmake_minimum_required(VERSION 3.17)
 project(PretextView VERSION "1.1.0")
-# User-visible pre-release label (window title, CFBundleShortVersionString, .app / DMG name).
+# User-visible release version (window title, CFBundleShortVersionString, .app / DMG name).
 # Keep in sync with src/PretextViewConstants.h.
-# Each pre-release MUST use a new unique suffix (1.1.0a, 1.1.0b, …) — never reuse beta/gamma/etc.
-set(PRETEXTVIEW_APP_VERSION_STRING "1.1.0a")
+set(PRETEXTVIEW_APP_VERSION_STRING "1.1.0")
 
 
 option(FORCE_MAC_X86 "Force macOS x86_64 build" OFF)
@@ -473,7 +472,7 @@ endif()
 # ==== CPack: installation package ====
 include(InstallRequiredSystemLibraries)
 set(CPACK_PACKAGE_NAME ${target_name})
-# Match installer/DMG name to user-visible version (e.g. PretextViewAI-1.1.0a-Darwin-arm64.dmg)
+# Match installer/DMG name to user-visible version (e.g. PretextViewAI-1.1.0-Darwin-arm64.dmg)
 set(CPACK_PACKAGE_VERSION "${PRETEXTVIEW_APP_VERSION_STRING}")
 set(CPACK_PACKAGE_DIRECTORY ${CMAKE_BINARY_DIR})
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/sanger-tol/PretextView")
