@@ -33,6 +33,7 @@ PretextView is a desktop application for viewing pretext contact maps.<br/>
 - `Shift+S`: toggle scaffolds always visible (outside Edit mode and Select sort area mode).
 - `Up` / `Down`: change the color map.
 - `Left` / `Right`: decrease / increase **Gamma Mid** (works with the main menu open too). Mid defaults to `0.5` and can go as low as the current Gamma Min (default Min: `-5`).
+- `0`: cycle **MAPQ layers** when the loaded `.pretext` was built with multiple layers (see below). No effect on single-layer maps.
 - `Ctrl+=` / `Ctrl+-` / `Ctrl+0`: increase, decrease, or reset the on-screen help text size.
 - `Alt+Enter`: toggle fullscreen.
 
@@ -157,6 +158,21 @@ Use this to preview where Pixel Cut would break before you run the cut.
 7. You can also nudge the same threshold with `Up` / `Down` in Select sort area mode, or type it in the Pixel Cut settings popup (right-click **Pixel Cut**).
 
 Scale reminder: threshold is **map-relative** `[0, 1]`; `1` is this map’s tallest cut-score peak.
+
+## MAPQ layers (multi-layer `.pretext`)
+
+Maps produced by [PretextMap](https://github.com/sanger-tol/PretextMap) with `--mapqLayers` (default `0,10`) store **multiple contact layers** in one file (e.g. MAPQ ≥ 0 and MAPQ ≥ 10).
+
+- PretextView loads all layers when you open the map.
+- Press **`0`** to cycle the active layer (textures reload for the selected MAPQ threshold).
+- Single-layer maps ignore `0` (a short message is printed if you try).
+
+Example map build:
+
+```sh
+samtools view -h file.bam | PretextMap -o map.pretext
+# or a custom set: --mapqLayers "0,10,20"
+```
 
 ## Gamma (colour-map transfer)
 

@@ -101,8 +101,8 @@ struct map_state
     u32 *scaffIds = nullptr;          // [num_pixels_1d]
     u64 *metaDataFlags = nullptr;     // [num_pixels_1d], 256kb for 32768 pixels
 
-    // BreakMap marks a cut by adding n_original_contigs to originalContigIds
-    // on the right-hand side. Modulo recovers the uncut original-contig ids.
+    // BreakMap tags pixels right of a cut by adding n_original_contigs to
+    // originalContigIds. Modulo recovers the uncut original-contig ids.
     void restore_cutted_contigs_all(const u32& num_pixel_1d, u32 n_original_contigs)
     {
         if (!originalContigIds || !n_original_contigs) return;

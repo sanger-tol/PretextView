@@ -42,6 +42,7 @@ SOFTWARE.
 #include "utilsPretextView.h"
 #include "auto_curation_state.h"
 #include "linkage.h"
+#include "layer.h"
 
 #include "TextureLoadQueue.cpp"  // 
 #include "ColorMapData.cpp"      // add color maps 
@@ -189,6 +190,14 @@ Thread_Pool;
 global_variable
 u32
 Redisplay = 0;
+
+global_variable
+u08
+Pending_Clear_Cache = 0;
+
+global_variable
+u64
+Active_Map_Header_Hash = 0;
 
 global_variable
 s32
@@ -2316,12 +2325,28 @@ AddMapEdit(s32 delta, pointui finalPixels, u32 invert);
 
 global_function
 void
+UnbreakMap(const int& loc);
+
+global_function
+void
+UpdateScaffolds();
+
+global_function
+void
 RebuildContig(u32 pixel)
 {
+    u32 origContigBaseId = GetOriginalContigBaseId(Map_State->originalContigIds[pixel]);
+    u32 maxIterations = Number_of_Pixels_1D ? Number_of_Pixels_1D : 1;
+    u32 iterations = 0;
+
     for (;;)
     {
+        if (++iterations > maxIterations)
+        {
+            break;
+        }
+
         u32 contigId = Map_State->contigIds[pixel];
-        u32 origContigId = Map_State->originalContigIds[pixel];
 
         u32 top = (u32)pixel;
         while (top && (Map_State->contigIds[top - 1] == contigId)) --top;
@@ -2339,7 +2364,8 @@ RebuildContig(u32 pixel)
         u08 fragmented = 0;
         ForLoop(Number_of_Pixels_1D)
         {
-            if ((Map_State->contigIds[index] != contigId) && (Map_State->originalContigIds[pixel] == origContigId))
+            if ((Map_State->contigIds[index] != contigId) &&
+                (GetOriginalContigBaseId(Map_State->originalContigIds[index]) == origContigBaseId))
             {
                 fragmented = 1;
                 break;
@@ -2354,7 +2380,8 @@ RebuildContig(u32 pixel)
                 u32 otherPixel = 0;
                 ForLoop(Number_of_Pixels_1D)
                 {
-                    if ((Map_State->originalContigIds[pixel] == origContigId) && (Map_State->contigRelCoords[index] == (contigTopCoord - 1)))
+                    if ((GetOriginalContigBaseId(Map_State->originalContigIds[index]) == origContigBaseId) &&
+                        (Map_State->contigRelCoords[index] == (contigTopCoord - 1)))
                     {
                         otherPixel = index;
                         break;
@@ -2388,7 +2415,8 @@ RebuildContig(u32 pixel)
                 u32 otherPixel = 0;
                 ForLoop(Number_of_Pixels_1D)
                 {
-                    if ((Map_State->originalContigIds[pixel] == origContigId) && (Map_State->contigRelCoords[index] == (contigBottomCoord + 1)))
+                    if ((GetOriginalContigBaseId(Map_State->originalContigIds[index]) == origContigBaseId) &&
+                        (Map_State->contigRelCoords[index] == (contigBottomCoord + 1)))
                     {
                         otherPixel = index;
                         break;
@@ -2420,6 +2448,19 @@ RebuildContig(u32 pixel)
         }
         else break;
     }
+
+    for (u32 i = 0; i < (Number_of_Pixels_1D - 1); ++i)
+    {
+        if ((GetOriginalContigBaseId(Map_State->originalContigIds[i]) == origContigBaseId) &&
+            (Map_State->originalContigIds[i] != Map_State->originalContigIds[i + 1]))
+        {
+            UnbreakMap((int)i);
+        }
+    }
+
+    UpdateContigsFromMapState();
+    UpdateScaffolds();
+    Redisplay = 1;
 }
 
 struct
@@ -7691,6 +7732,8 @@ RebuildInitialMapPixelsFromFile(void)
     }
 
     u08 *header_cursor = header;
+    u08 *header_end = header + nBytesHeader;
+
     header_cursor += 8;
     u32 n_contigs = 0;
     ForLoop(4) { ((u08 *)&n_contigs)[index] = *header_cursor++; }
@@ -7709,6 +7752,14 @@ RebuildInitialMapPixelsFromFile(void)
     {
         ForLoop2(4) { ((u08 *)(contigFracs + index))[index2] = *header_cursor++; }
         header_cursor += 64;
+    }
+
+    // Skip texture params and optional layr block; fractions above are all we need.
+    if ((u64)(header_end - header_cursor) >= 3)
+    {
+        header_cursor += 3;
+        pretext_layer_info layer_info = {};
+        PretextLayer_ParseHeaderExtension(&header_cursor, header_end, &layer_info);
     }
 
     delete[] header;
@@ -8029,6 +8080,117 @@ PrepareMapForSaveStateEditReplay(void)
     return(1);
 }
 
+u08
+PretextLayer_ReloadActiveTextures(memory_arena *arena, const char *file_path)
+{
+    if (!File_Loaded || !file_path || !file_path[0] || !Texture_Buffer_Queue || !Contact_Matrix || !Thread_Pool)
+    {
+        return(0);
+    }
+
+    ThreadPoolWait(Thread_Pool);
+
+    char layer_label[128];
+    PretextLayer_FormatActiveLabel(layer_label, (u32)sizeof(layer_label));
+    if (layer_label[0])
+    {
+        printf("[PretextView] Switching to %s\n", layer_label);
+    }
+
+    if (Contact_Matrix->textures)
+    {
+        glDeleteTextures(1, &Contact_Matrix->textures);
+        Contact_Matrix->textures = 0;
+    }
+
+    FenceIn(Texture_Ptr = 0);
+    FenceIn(Current_Loaded_Texture = 0);
+
+    ShutdownTextureBufferQueue(Texture_Buffer_Queue);
+    InitialiseTextureBufferQueue(arena, Texture_Buffer_Queue, Bytes_Per_Texture, file_path);
+
+    u32 nTextures = (Number_of_Textures_1D + 1) * (Number_of_Textures_1D >> 1);
+    u32 *packedTextureIndexes = new u32[nTextures];
+    ThreadPoolAddTask(Thread_Pool, PopulateTextureLoadQueue, packedTextureIndexes);
+
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &Contact_Matrix->textures);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, Contact_Matrix->textures);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, (GLint)Number_of_MipMaps - 1);
+
+    u32 resolution = Texture_Resolution;
+    ForLoop(Number_of_MipMaps)
+    {
+        glCompressedTexImage3D(
+            GL_TEXTURE_2D_ARRAY,
+            (GLint)index,
+            GL_COMPRESSED_RED_RGTC1,
+            (GLsizei)resolution,
+            (GLsizei)resolution,
+            (GLsizei)nTextures,
+            0,
+            (GLsizei)((resolution >> 1) * resolution * nTextures),
+            0);
+        resolution >>= 1;
+    }
+
+    ForLoop(Number_of_Textures_1D)
+    {
+        ForLoop2(Number_of_Textures_1D - index)
+        {
+            volatile texture_buffer *loadedTexture = 0;
+            while (!loadedTexture)
+            {
+#ifndef _WIN32
+                __atomic_load(&Current_Loaded_Texture, &loadedTexture, __ATOMIC_SEQ_CST);
+#else
+                loadedTexture = (texture_buffer *)InterlockedCompareExchangePointer(
+                    (PVOID volatile *)&Current_Loaded_Texture,
+                    NULL,
+                    NULL);
+#endif
+            }
+
+            u08 *texture = loadedTexture->texture;
+            resolution = Texture_Resolution;
+            for (GLint level = 0; level < (GLint)Number_of_MipMaps; ++level)
+            {
+                GLsizei nBytes = (GLsizei)(resolution * (resolution >> 1));
+                glCompressedTexSubImage3D(
+                    GL_TEXTURE_2D_ARRAY,
+                    level,
+                    0,
+                    0,
+                    (GLint)Texture_Ptr,
+                    (GLsizei)resolution,
+                    (GLsizei)resolution,
+                    1,
+                    GL_COMPRESSED_RED_RGTC1,
+                    nBytes,
+                    texture);
+                resolution >>= 1;
+                texture += nBytes;
+            }
+
+            AddTextureBufferToQueue(Texture_Buffer_Queue, (texture_buffer *)loadedTexture);
+            FenceIn(Current_Loaded_Texture = 0);
+            __atomic_fetch_add(&Texture_Ptr, 1, 0);
+        }
+    }
+
+    ThreadPoolWait(Thread_Pool);
+    CloseTextureBufferQueueFiles(Texture_Buffer_Queue);
+    delete[] packedTextureIndexes;
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+
+    return(1);
+}
+
 global_function
 load_file_result
 LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *headerHash)
@@ -8043,6 +8205,9 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
     {
         return(fileErr);
     }
+
+    PretextLayer_Reset();
+    PretextLayer_SetDecompressor(Decompressor);
     CopyNullTerminatedString((u08 *)filePath, Map_File_Path);
     
     FenceIn(File_Loaded = 0); 
@@ -8054,11 +8219,25 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
         reload = 1;
     }
     else // clear all the memory, in gl and the arena
-    {   
-        glDeleteTextures(1, &Contact_Matrix->textures);
+    {
+        if (Thread_Pool)
+        {
+            ThreadPoolWait(Thread_Pool);
+        }
 
-        glDeleteVertexArrays((GLsizei)(Number_of_Textures_1D * Number_of_Textures_1D), Contact_Matrix->vaos);
-        glDeleteBuffers((GLsizei)(Number_of_Textures_1D * Number_of_Textures_1D), Contact_Matrix->vbos);
+        if (Texture_Buffer_Queue)
+        {
+            ShutdownTextureBufferQueue(Texture_Buffer_Queue);
+        }
+
+        glDeleteTextures(1, &Contact_Matrix->textures);
+        Contact_Matrix->textures = 0;
+
+        if (Contact_Matrix->vaos && Contact_Matrix->vbos)
+        {
+            glDeleteVertexArrays((GLsizei)(Number_of_Textures_1D * Number_of_Textures_1D), Contact_Matrix->vaos);
+            glDeleteBuffers((GLsizei)(Number_of_Textures_1D * Number_of_Textures_1D), Contact_Matrix->vbos);
+        }
 
         glDeleteBuffers(1, &Contact_Matrix->pixelStartLookupBuffer);
         glDeleteTextures(1, &Contact_Matrix->pixelStartLookupBufferTex);
@@ -8244,6 +8423,9 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
         // prevents memory leaks.
         FreeLastPushP(arena);
 
+        u08 *header_start = header;
+        u08 *header_end = header_start + nBytesHeader;
+
         /*
                             Header Format
             ================================================
@@ -8281,14 +8463,10 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
         // Allocate an array of memory from the memory pool to store the
         // original contigs.  The holds structs of type `original_contig`,
         // and the array length is `Number_of_Original_Contigs`.
-        Original_Contigs = PushArrayP(arena, original_contig, Number_of_Original_Contigs);
-
-        // Allocate an array to store floating-point numbers.
-        // f32 *contigFracs = PushArrayP(arena, f32, Number_of_Original_Contigs);
         f32 *contigFracs = new f32[Number_of_Original_Contigs];
+        u32 (*contigNames)[16] = new u32[Number_of_Original_Contigs][16];
         ForLoop(Number_of_Original_Contigs)  // Read contigs fraction (f32) and name
         {
-
             f32 frac;
             u32 name[16];
 
@@ -8298,8 +8476,8 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
             {
                 *ptr++ = *header++;
             }
-            contigFracs[index] = frac;  // Store this f32 in contigFracs[index].
-            
+            contigFracs[index] = frac;
+
             // Read the name of the contig
             ptr = (u08 *)name;
             ForLoop2(64)
@@ -8307,20 +8485,21 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
                 *ptr++ = *header++;
             }
 
-            // Contig name assignment
             ForLoop2(16)
             {
-                Original_Contigs[index].name[index2] = name[index2];  // Assign u32 name[16] to the name of each contig.
+                contigNames[index][index2] = name[index2];
             }
-            
-            // Allocate memory for the mapPixels variable for each contig.
-            (Original_Contigs + index)->contigMapPixels = PushArrayP(arena, u32, Number_of_Pixels_1D);
-            (Original_Contigs + index)->nContigs = 0;
         }
 
         u08 textureRes = *header++;  // Resolution
         u08 nTextRes = *header++;    // Number of textures
-        u08 mipMapLevels = *header;  // Number of mipmap levels  (https://en.wikipedia.org/wiki/Mipmap)
+        u08 mipMapLevels = *header++;  // Number of mipmap levels  (https://en.wikipedia.org/wiki/Mipmap)
+
+        pretext_layer_info primary_layer_info = {};
+        if (PretextLayer_ParseHeaderExtension(&header, header_end, &primary_layer_info))
+        {
+            PretextLayer_ApplyLayerInfo(&primary_layer_info);
+        }
 
         // Texture resolution: The number of pixels currently displayed, 1024.
         Texture_Resolution = Pow2(textureRes);
@@ -8332,6 +8511,20 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
 
         // Update the length of one-dimensional data
         Number_of_Pixels_1D = Number_of_Textures_1D * Texture_Resolution;
+
+        Original_Contigs = PushArrayP(arena, original_contig, Number_of_Original_Contigs);
+        ForLoop(Number_of_Original_Contigs)
+        {
+            ForLoop2(16)
+            {
+                Original_Contigs[index].name[index2] = contigNames[index][index2];
+            }
+
+            (Original_Contigs + index)->contigMapPixels = PushArrayP(arena, u32, Number_of_Pixels_1D);
+            (Original_Contigs + index)->nContigs = 0;
+        }
+
+        delete[] contigNames;
 
         // update the pixel_cut consider range if high resolution
         if (Number_of_Pixels_1D > 32768) auto_curation_state.auto_cut_diag_window_for_pixel_mean = 16;
@@ -8475,6 +8668,30 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
             entry->nBytes = nBytes;
 
             currLocation += nBytes;
+        }
+
+        {
+            u32 n_texture_entries = (Number_of_Textures_1D + 1) * (Number_of_Textures_1D >> 1);
+            u64 first_texture_start = (u64)(sizeof(Map_File_Magic) + 8 + nBytesHeaderComp);
+
+            PretextLayer_AdoptPrimaryAtlas(arena, File_Atlas, n_texture_entries, &primary_layer_info);
+            PretextLayer_DiscoverAdditionalSections(
+                file,
+                fileSize,
+                arena,
+                first_texture_start,
+                n_texture_entries,
+                Total_Genome_Length,
+                Number_of_Original_Contigs,
+                textureRes,
+                nTextRes,
+                mipMapLevels);
+
+            if (PretextLayer_IsEnabled())
+            {
+                currLocation = (u32)PretextLayer_GetFileScanCursor();
+                fseek(file, (long)currLocation, SEEK_SET);
+            }
         }
 
         // Extensions
@@ -8910,6 +9127,7 @@ LoadFile(const char *filePath, memory_arena *arena, char **fileName, u64 *header
     }
 
     FenceIn(File_Loaded = 1);
+    FenceIn(Active_Map_Header_Hash = *headerHash);
 
     if (LoadState(*headerHash)) LoadState(*headerHash + 1);
     return(ok);
@@ -10382,7 +10600,7 @@ auto_cut_func(
             return ;
         }
         fmt::print(stdout, "[Pixel cut] restoring the cutted frags within the selected area: [{}, {}]\n", start, end);
-        Map_State->restore_cutted_contigs( start, end, Number_of_Original_Contigs );
+        Map_State->restore_cutted_contigs(start, end, Number_of_Original_Contigs);
         UpdateContigsFromMapState();
         Predicted_Cut_Count = -1;
         Predicted_Cut_Track_Hash = 0;
@@ -11467,6 +11685,30 @@ KeyBoard(GLFWwindow* window, s32 key, s32 scancode, s32 action, s32 mods)
 {
     if (!Loading && !auto_sort_state && !auto_cut_state && (action != GLFW_RELEASE || key == GLFW_KEY_SPACE || key == GLFW_KEY_A || key == GLFW_KEY_LEFT_SHIFT))
     {
+        if (action == GLFW_PRESS && mods == 0 && File_Loaded &&
+            (key == GLFW_KEY_0 || key == GLFW_KEY_KP_0))
+        {
+            if (PretextLayer_IsEnabled())
+            {
+                if (PretextLayer_CycleActive())
+                {
+                    PretextLayer_ApplyActiveAtlas(&File_Atlas);
+                    if (PretextLayer_ReloadActiveTextures(Loading_Arena, (const char *)Map_File_Path))
+                    {
+                        Redisplay = 1;
+                    }
+                }
+            }
+            else
+            {
+                fprintf(stderr,
+                        "[PretextView] Layer switch unavailable: this map has %u layer(s). "
+                        "Build with PretextMap --mapqLayers for multi-layer output.\n",
+                        PretextLayer_GetCount());
+            }
+            return;
+        }
+
         if (UI_On)
         {
 #if 0
@@ -14187,13 +14429,34 @@ void Load_AGP(const std::string& agp_path)
 }
 
 
-// restore the state before curation
 global_function
 void
-restore_initial_state()
+DeleteMapSaveStateCacheFiles(u64 headerHash)
 {
-    u32 nBytesRead = 0;
+    SetSaveStatePaths();
+    if (!SaveState_Path || !SaveState_Name)
+    {
+        return;
+    }
 
+    for (u64 flip = 0; flip < 2; ++flip)
+    {
+        u64 h = headerHash + flip;
+        ForLoop(16)
+        {
+            u08 x = (u08)((h >> (4 * index)) & 0xF);
+            SaveState_Name[index] = (u08)('a' + x);
+        }
+        SaveState_Name[16] = 0;
+        remove((const char *)SaveState_Path);
+    }
+}
+
+// UI defaults only (safe during Clear Cache; map reset is done via LoadFile reload).
+global_function
+void
+restore_ui_defaults()
+{
     // settings
     {
         theme th = (theme) 4;
@@ -14267,15 +14530,26 @@ restore_initial_state()
         }
     }
 
-    // colour map
-    {   // set as the first colour map
-        Color_Maps->currMap = useCustomOrder ? userColourMapOrder.order[0] : 0;
+    // colour map (clamp index: custom order can reference maps that no longer exist)
+    if (Color_Maps && Color_Maps->nMaps)
+    {
+        u32 mapIndex = 0;
+        if (useCustomOrder && userColourMapOrder.nMaps)
+        {
+            mapIndex = userColourMapOrder.order[0];
+            if (mapIndex >= Color_Maps->nMaps)
+            {
+                mapIndex = 0;
+            }
+        }
+        Color_Maps->currMap = mapIndex;
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_BUFFER, Color_Maps->maps[Color_Maps->currMap]);
         glActiveTexture(GL_TEXTURE0);
     }
 
     // gamma
+    if (Color_Maps && Contact_Matrix)
     {
         SetDefaultGammaControlPoints();
         glUseProgram(Contact_Matrix->shaderProgram);
@@ -14288,9 +14562,20 @@ restore_initial_state()
         Camera_Position.y = 0.0f;
         Camera_Position.z = 1.0f;
     }
+}
 
-    // edits
+// Full in-memory reset without reloading the .pretext file (used where reload is not desired).
+global_function
+void
+restore_initial_state()
+{
+    restore_ui_defaults();
+
+    // edits: must finish while nEdits > 0 (fixed ForLoop count could leave edits applied)
+    if (Map_Editor)
     {
+        Edit_Pixels.editing = 0;
+        Edit_Pixels.selecting = 0;
         // A full savestate leaves editStackPtr at 0. Undoing that used to read
         // one past the edit array and crash. Rebuild the uncut map instead.
         if (!PrepareMapForSaveStateEditReplay())
@@ -14299,23 +14584,24 @@ restore_initial_state()
             ForLoop(nEdits) UndoMapEdit();
             Map_State->restore_cutted_contigs_all(Number_of_Pixels_1D, Number_of_Original_Contigs);
         }
+        Map_Editor->nEdits = 0;
+        Map_Editor->nUndone = 0;
+        Map_Editor->editStackPtr = 0;
     }
 
-
-    // waypoints
-    {   
-        TraverseLinkedList(Waypoint_Editor->activeWaypoints.next, waypoint)
-        {
-            waypoint *tmp = node->prev;
-            RemoveWayPoint(node);
-            node = tmp;
-        }
-    }
-
-    // scaffs
+    // Map layout: full header rebuild clears rearranges and breaks; fallback only fixes breaks.
+    if (!RebuildInitialMapPixelsFromFile())
     {
-        ForLoop(Contigs->numberOfContigs) (Contigs->contigs_arr + index)->scaffId = 0;
-        UpdateScaffolds();
+        Map_State->restore_cutted_contigs_all(Number_of_Pixels_1D, Number_of_Original_Contigs);
+    }
+
+    // waypoints (always remove list head; avoids broken TraverseLinkedList + prev walk)
+    if (Waypoint_Editor)
+    {
+        while (Waypoint_Editor->activeWaypoints.next)
+        {
+            RemoveWayPoint(Waypoint_Editor->activeWaypoints.next);
+        }
     }
 
     // meta data
@@ -14328,10 +14614,21 @@ restore_initial_state()
 
         memset(Map_State->metaDataFlags, 0, Number_of_Pixels_1D * sizeof(u64));
         
-        UpdateContigsFromMapState();
-
         for (u32 i = 0; i < ArrayCount(Meta_Data->tags); i ++ ) Meta_Data->tags[i][0] = 0;
         ForLoop(ArrayCount(Default_Tags)) strcpy((char *)Meta_Data->tags[MetaData_Active_Tag + index], Default_Tags[index]);
+    }
+
+    if (Map_State)
+    {
+        memset(Map_State->scaffIds, 0, Number_of_Pixels_1D * sizeof(u32));
+    }
+
+    // Rebuild fragment list once after map + meta resets (not inside meta block).
+    if (Map_State && Contigs)
+    {
+        EnsureContigsArrayCapacity(Number_of_Pixels_1D);
+        UpdateContigsFromMapState();
+        UpdateScaffolds();
     }
 
     // extensions
@@ -14356,7 +14653,31 @@ restore_initial_state()
 
 }
 
+// Clear Cache: wait for loaders, drop saved curation on disk, reload .pretext from Map_File_Path.
+global_function
+void
+ProcessPendingClearCache(void)
+{
+    if (Thread_Pool)
+    {
+        ThreadPoolWait(Thread_Pool);
+    }
 
+    restore_ui_defaults();
+    DeleteMapSaveStateCacheFiles(Active_Map_Header_Hash);
+
+    if (Map_File_Path[0])
+    {
+        Loading = 1;
+        Redisplay = 1;
+        printf("[PretextView] Clear cache: reloading %s\n", Map_File_Path);
+    }
+    else
+    {
+        restore_initial_state();
+        fprintf(stderr, "[PretextView] Clear cache: no map path; applied in-memory reset only\n");
+    }
+}
 
 // User Profile
 global_variable u08 *
@@ -15401,6 +15722,29 @@ MainArgs
     while (!glfwWindowShouldClose(window)) 
     {
         UpdateCrashReportSnapshot();
+
+        if (Pending_Clear_Cache)
+        {
+            Pending_Clear_Cache = 0;
+            SetErrorContext(error_context_state_management, "ClearCache");
+            UpdateCrashReportSnapshot();
+            try
+            {
+                ProcessPendingClearCache();
+            }
+            catch (const std::exception &e)
+            {
+                CaptureException(error_context_state_management, "ClearCache", e.what());
+                UpdateCrashReportSnapshot();
+            }
+            catch (...)
+            {
+                CaptureException(error_context_state_management, "ClearCache", "unknown exception");
+                UpdateCrashReportSnapshot();
+            }
+            SetErrorContext(error_context_none, 0);
+        }
+
         if (Redisplay) 
         {
             SetErrorContext(error_context_visual_rendering, "Render");
@@ -15473,7 +15817,11 @@ MainArgs
             UpdateCrashReportSnapshot();
             try
             {
-                LoadFile((const char *)currFile, Loading_Arena, (char **)&currFileName, &headerHash);
+                LoadFile(
+                    (const char *)currFile,
+                    Loading_Arena,
+                    (char **)&currFileName,
+                    &headerHash);
             }
             catch (const std::exception &e)
             {
@@ -16928,7 +17276,7 @@ MainArgs
                             nk_layout_row_dynamic(NK_Context, 80, 2);
                             if (nk_button_label(NK_Context, "Yes"))
                             {
-                                restore_initial_state();
+                                Pending_Clear_Cache = 1;
                                 showClearCacheScreen = 0;
                             }
                             if (nk_button_label(NK_Context, "No")) 

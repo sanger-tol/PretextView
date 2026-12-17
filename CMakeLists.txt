@@ -192,9 +192,9 @@ add_library(copy_texture STATIC src/copy_texture.cpp)
 
 
 if(NOT APPLE)
-    add_executable( ${target_name} PretextView.cpp src/linkage.cpp )
+    add_executable( ${target_name} PretextView.cpp src/linkage.cpp src/layer.cpp )
 else()
-    add_executable( ${target_name} MACOSX_BUNDLE PretextView.cpp src/linkage.cpp )
+    add_executable( ${target_name} MACOSX_BUNDLE PretextView.cpp src/linkage.cpp src/layer.cpp )
     set_target_properties(
         ${target_name} PROPERTIES
         OUTPUT_NAME "${app_bundle_name}"

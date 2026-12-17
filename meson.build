@@ -52,7 +52,7 @@ glfw_ops.append_compile_args('cpp', flags)
 glfw_ops.append_link_args(link_flags, language: ['c', 'cpp'])
 dependencies += [cmake.subproject('glfw', options : glfw_ops).dependency('glfw')]
 
-executable('PretextView', ['PretextView.cpp', 'src/linkage.cpp', 'glad.c'], 
+executable('PretextView', ['PretextView.cpp', 'src/linkage.cpp', 'src/layer.cpp', 'glad.c'], 
     dependencies : dependencies, 
     cpp_args : flags + ['--std=c++17'], 
     c_args : flags + ['--std=c17'], 
