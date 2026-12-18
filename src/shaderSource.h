@@ -143,7 +143,8 @@ void main()
 
     float value = bezier(mix(f1, f2, fract(mml))); // mix(x, y, a) = x * (1 - a) + y * a
 
-    int idx = int(round(value * 255)); // covert to from [0 - 1] to [0 - 255]
+    // Gamma Min may be negative; clamp so colormap index stays in [0, 255]
+    int idx = int(round(clamp(value, 0.0, 1.0) * 255));
     outColor = vec4(texelFetch(colormap, idx).rgb, 1.0);
     // outColor = texelFetch(colormap, idx);
 
@@ -184,15 +185,18 @@ uniform usamplerBuffer pixrearrangelookup;
 uniform samplerBuffer yvalues;
 uniform float ytop;
 uniform float yscale;
+out vec4 vertexColour;
 void main()
 {
     float x = position;
     float realx = texelFetch(pixrearrangelookup, int(x)).x;
     x /= textureSize(pixrearrangelookup);
     x -= 0.5;
-    float y = texelFetch(yvalues, int(realx)).x;
+    vec4 sample = texelFetch(yvalues, int(realx));
+    float y = sample.x;
     y *= yscale;
     y += ytop;
+    vertexColour = vec4(sample.yzw, 1.0);
 
     gl_Position = vec4(x, y, 0.0, 1.0);
 }
@@ -202,32 +206,70 @@ inline
 std::string
 FragmentSource_EditablePlot = R"(
 #version 330
+flat in vec4 segmentColour;
 out vec4 outColor;
 uniform vec4 color;
+uniform int useGroupColour;
 void main()
 {
-    outColor = color;
+    if (useGroupColour != 0)
+        outColor = segmentColour;
+    else
+        outColor = color;
 }
 )";
 
 // https://blog.tammearu.eu/posts/gllines/
+// plotstyle 0 = thick polyline; 1 = vertical bars from ytop to sample height.
 inline
 std::string
 GeometrySource_EditablePlot = R"(
 #version 330
 layout (lines) in;
-layout (triangle_strip, max_vertices = 4) out;
+layout (triangle_strip, max_vertices = 8) out;
 
 uniform mat4 matrix;
 uniform float linewidth;
+uniform float ytop;
+uniform int plotstyle;
+uniform float barHalfWidth;
+in vec4 vertexColour[];
+flat out vec4 segmentColour;
+
+void emitBar(vec3 p, vec4 col)
+{
+    float hw = max(barHalfWidth, 1e-6);
+    float y0 = ytop;
+    float y1 = p.y;
+    segmentColour = col;
+    gl_Position = matrix * vec4(p.x - hw, y0, 0.0, 1.0);
+    EmitVertex();
+    gl_Position = matrix * vec4(p.x + hw, y0, 0.0, 1.0);
+    EmitVertex();
+    gl_Position = matrix * vec4(p.x - hw, y1, 0.0, 1.0);
+    EmitVertex();
+    gl_Position = matrix * vec4(p.x + hw, y1, 0.0, 1.0);
+    EmitVertex();
+    EndPrimitive();
+}
 
 void main()
 {
     vec3 start = gl_in[0].gl_Position.xyz;
     vec3 end = gl_in[1].gl_Position.xyz;
+
+    if (plotstyle != 0)
+    {
+        // Emit both endpoints so the last sample still gets a bar.
+        emitBar(start, vertexColour[0]);
+        emitBar(end, vertexColour[1]);
+        return;
+    }
+
     vec3 lhs = cross(normalize(end-start), vec3(0.0, 0.0, -1.0));  // get a line prependicular to (end - start) on the xy plane
 
     lhs *= linewidth*0.0007;
+    segmentColour = vertexColour[0];
 
     gl_Position = matrix * vec4(start+lhs, 1.0);  // offset the line to add width
     EmitVertex();

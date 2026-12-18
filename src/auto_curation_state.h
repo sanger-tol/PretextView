@@ -505,11 +505,16 @@ public:
         return;
     }
 
+    void set_cut_threshold(f32 value)
+    {
+        this->auto_cut_threshold = std::max(0.0f, std::min(1.0f, value));
+        memset(this->auto_cut_threshold_buf, 0, sizeof(this->auto_cut_threshold_buf));
+        snprintf((char*)this->auto_cut_threshold_buf, sizeof(this->auto_cut_threshold_buf), "%.4f", this->auto_cut_threshold);
+    }
+
     void adjust_cut_threshold(s32 delta)
     {
-        this->auto_cut_threshold += delta * 0.002f;
-        this->auto_cut_threshold = std::max(0.0f, std::min(1.0f, this->auto_cut_threshold));
-        fmt::format_to((char*)auto_cut_threshold_buf, "{:.4f}", this->auto_cut_threshold);
+        this->set_cut_threshold(this->auto_cut_threshold + delta * 0.002f);
     }
 
     void change_sort_mode(s32 delta)

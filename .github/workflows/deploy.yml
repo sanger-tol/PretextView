@@ -18,6 +18,9 @@ jobs:
             target_arch: arm64
           - os: ubuntu-latest
             target_arch: arm64
+          # No macOS Intel (x86_64) release builds — Apple Silicon only.
+          - os: macos-latest
+            target_arch: x86_64
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -45,12 +48,6 @@ jobs:
         run: |
           chmod +x ./install.cmake.sh
           ./install.cmake.sh
-
-      - name: Run install script on MacOS x86_64
-        if: runner.os == 'MacOS' && matrix.target_arch == 'x86_64'
-        run: |
-          chmod +x ./install.cmake.sh
-          ./install.cmake.sh --force-x86
 
       - name: Run install script on MacOS arm64
         if: runner.os == 'MacOS' && matrix.target_arch == 'arm64'

@@ -18,13 +18,23 @@ PretextView is a desktop application for viewing pretext contact maps.<br/>
 - `X`: enter the extension edit mode.
 - `W`: enter the Waypoint edit mode.
 - `J`: window jump to the diagonal line without changing the zoom-level, which is useful for selecting the correct place for a small fragment.
+- `K`: return the window to the position from before the last `J`.
 - `L`: toggle the Grid Line.
 - `T`: toggle the Tooltip. When it is on, the tooltip window shows the contig names and positions for the row and column under the cursor, the scaffold id, **meta tag** names that apply at that locus (from Meta Tag mode), and values for enabled extension tracks (e.g. coverage) when those are turned on.
 - `I`: toggle the ID bar.
+- `B`: toggle the scale bars.
+- `N`: toggle contig name labels.
+- `U`: show the full **alg** track when it is hidden, or hide it when it is shown. Resets the linkage-group filter to all groups when showing. No effect if the map has no alg track.
+- `Y`: cycle the alg track through all groups, then `d1` … `d6`. Each press turns the track on.
 - `3`: toggle the 3p_telomere extension.
 - `5`: toggle the 5p_telomere extension.
+- `C`: toggle the coverage track, unless Select sort area mode has a selection (then `C` cuts that selection).
+- `G`: toggle the gap track.
+- `Shift+S`: toggle scaffolds always visible (outside Edit mode and Select sort area mode).
 - `Up` / `Down`: change the color map.
-- `Left` / `Right`: decrease / increase the Gamma mid (default: 0.5).
+- `Left` / `Right`: decrease / increase **Gamma Mid** (works with the main menu open too). Mid defaults to `0.5` and can go as low as the current Gamma Min (default Min: `-5`).
+- `Ctrl+=` / `Ctrl+-` / `Ctrl+0`: increase, decrease, or reset the on-screen help text size.
+- `Alt+Enter`: toggle fullscreen.
 
 ## Main GUI (`Esc`)
 <img src="doc/image_mainGUI.png" alt="" width="600">
@@ -33,15 +43,19 @@ PretextView is a desktop application for viewing pretext contact maps.<br/>
 - `Save State`: Save a specific to contain edits, painted scaffolds information, meta tags, waypoints, camera position, zoom level, window settings. Actually, the history is automatically saved into a file with hashed name in the cache file directory (for example, `/Users/[yourUserName]/.config/PretextView/` on mac).
 - `Load State`: select a file to load the state.
 - `Generate AGP`: save the curated genome into the `.agp` format.
+- `Save State + AGP`: write the savestate and the AGP in one step, into the same folder. The name field starts as the map name. **Save** produces `name.savestate_1` and `name.agp_1`. **Override** and **Preserve Order** apply to both files.
 - `Clear Cache`: Clear all edits and revert to the pre-curation state. **Please note this action is irreversible.**
 - `Clipboard Editor`: opens a text buffer tied to the system clipboard. Use **Ctrl+C / Ctrl+V / Ctrl+X** to copy, paste, and cut (**Cmd+C / Cmd+V / Cmd+X** on macOS). **Save as** opens a file dialog to save the buffer (default filename suffix `_clipboard.txt`).
 
 ## Edit mode (`E`)
 - `left mouse button`: Click and drag with the left mouse button to select an are to zoom to. 
-- Pickup a region of a contig with the left mouse button, pickup a whole contig with the middle mouse button or spacebar. Place a region with the left mouse button. Invert a selected region with the middle mouse button or spacebar. Undo the last edit with the 'q' key. Exit edit mode with the 'e' key. Use the GUI to see a list of completed edits.
+- Pickup a region of a contig with the left mouse button, pickup a whole contig with the middle mouse button or spacebar. Place a region with the left mouse button. Invert a selected region with the middle mouse button or spacebar. Undo the last edit with the `Q` key. Redo with `W`. Exit edit mode with the `E` key. Use the GUI to see a list of completed edits.
+- `S`: toggle snap mode.
+- Hold `Shift` with middle click or `Space` to pick up the whole painted scaffold under the cursor.
 - `P`: copy the **highlighted** map range to the system clipboard. The text lists each map fragment in the selection with the contig name and a **local** span in megabases along that fragment (not a single genome-wide coordinate).
 - `V`: break (split) the contig at the start of the current selection.
-- `Tab`: mark the contig under the cursor for multi-select (press again to deselect). Selected contigs are highlighted with an orange cross pattern. Press `Space` or `middle mouse button` to consolidate all marked contigs into an adjacent group and enter editing mode.
+- `Tab`: mark the contig under the cursor for multi-select (press again to deselect). Selected contigs are highlighted with an orange cross pattern. Press `Space` or `middle mouse button` to consolidate all marked contigs into an adjacent group and enter editing mode. Press `Space` or `middle mouse button` again while editing to invert the entire consolidated selection. Press `Q` to undo (including while still editing, which cancels the current edit session).
+- On a **painted scaffold** block (hover anywhere on it): `Tab` picks up the entire painted block (enters edit mode if needed); `Space` inverts the whole block; left click places it; `Q` undoes.
 
 ## Waypoint mode (`W`)
 - `left mouse button`: place a waypoint.
@@ -51,8 +65,21 @@ PretextView is a desktop application for viewing pretext contact maps.<br/>
 - Use the GUI to see a list of waypoints, click on a waypoint in the list to vist it.
 
 ## Scaffold edit mode (`S`)
-Enter scaffolding mode with the 's' key.
+Enter scaffolding mode with the `S` key.
+- `Left click`: paint the active scaffold.
+- `Middle click` or `Space`: erase scaffold paint under the cursor.
+- Hold `A`: flood fill.
+- Hold `Shift+A`: flood fill and override existing paint.
+- `Shift+D`: clear every scaffold.
+- `S`: exit.
 - Use the GUI to see a list of scaffolds.
+
+## Meta tag edit mode (`M`)
+- `Left click`: paint the active tag.
+- `Middle click` or `Space`: erase the tag under the cursor.
+- `Left` / `Right`: select the active tag.
+- `Shift+D`: clear every meta tag.
+- `M`: exit.
 
 ## Extension edit mode (`X`)
 Enter extension mode with the `X` key to toggle various genomic feature overlays. Once in extension mode, press:
@@ -62,9 +89,11 @@ Enter extension mode with the `X` key to toggle various genomic feature overlays
 - `C`: Toggle **coverage** track on/off
 - `G`: Toggle **gap** track on/off
 - `R`: Toggle **repeat_density** track on/off
+- `U`: Show the full **alg** track, or hide it if it is already shown (also works at top level)
+- `Y`: Cycle the alg linkage group: all groups, then `d1` … `d6`. Turns the track on (also works at top level)
 - `X`: Exit extension mode
 
-**Note:** The `3` and `5` keys work both inside and outside Extension Mode. Other shortcuts (C, G, R, T) only work when in Extension Mode, as these keys have different functions outside of it.
+**Note:** `3`, `5`, `U`, and `Y` work both inside and outside Extension Mode. `C` and `G` also toggle coverage and gap outside Extension Mode; in Select sort area mode with a selection, `C` cuts that selection instead. `R` toggles repeat density only in Extension Mode. `T` toggles the telomere track only in Extension Mode; otherwise it toggles the tooltip.
 
 ## Select sort area mode (`F`)
 
@@ -73,10 +102,15 @@ After click `Pixel Sort` button in the main UI, it will defaultly run sort globa
 Enter the select sort area mode by pressing `F`.
 - `Left mouse click`: select / un-select area for sorting.
 - `S`: clear all the select area.
-- `Space`: call `Pixel Sort` to sort the select area **(NOTE: only work if select at least 3 fragments)**.
-- `Q/W`: quit/redo edit (currently will change the edit made globally not only the edit made within the selected area, so use this with caution as it can change also other parts)
+- `Space`: call `Pixel Sort` to sort the select area **(NOTE: only works if at least 2 fragments are selected)**.
+- `Q` / `W`: undo / redo. This walks the global edit stack, so it can change parts of the map outside the selection.
 - `C`: cut the scaffolds/contigs within the selected area.
 - `Z`: glue the splitted fragments within the selected area. (NOTE: only link the continuous fragments.)
+- `Up` / `Down`: increase / decrease the cut threshold.
+- `Left` / `Right`: change the sort mode.
+- `Left Shift` / `Right Shift`: decrease / increase the number of clusters.
+- `H`: toggle haplotype-name clustering.
+- `O`: toggle cutting with the gap track.
 
 ## Sort fragments according to link score
 
@@ -95,13 +129,49 @@ Usage, first endter the main GUI:
 Usage:
 In the main GUI:
   - **Right click** the `Pixel Cut` button to open cut settings,
-    - `Cut threshold`: the smaller, the more likely to break one contig at the discontinuous locations.
-    - `Pixel_mean window size`: length of range from diagonl line, which is considered to calculate the HiC density.
+    - `Cut threshold` (default: `0.05`): **map-relative** value in `[0, 1]`. On each map, `1` is the tallest cut-score peak; the algorithm uses `threshold × map_max_peak`. Lower values cut more readily at discontinuities.
+    - `Pixel_mean window size`: length of range from the diagonal used to estimate local Hi-C density.
     - `Smallest frag size`: the smallest fragment length that can be generated.
   - **Left click** the `Pixel Cut` button: cut all the scaffolds/contigs globally.
+  - In **Select sort area** mode (`F`), `C` cuts only the selection; `Up` / `Down` nudge the cut threshold.
 
+### `pixel_discontinuity` track
+When a map is loaded, PretextView keeps a **`pixel_discontinuity`** extension track whose height is the same per-pixel **cut score** used by Pixel Cut (not raw Hi-C density).
 
+- The track is scaled so this map’s tallest peak is drawn at **1**.
+- Enable the track under **Extensions** in the main GUI (same as other graph tracks).
 
+### Cut-threshold slider (how to use)
+Use this to preview where Pixel Cut would break before you run the cut.
+
+1. Turn on **`pixel_discontinuity`** under **Extensions**.
+2. Close the main GUI (`Esc`) so you are on the map view — the vertical slider only appears when the UI is off.
+3. On the left of the track you get a **vertical slider** (dark track + white knob). Drag the knob:
+   - **Up** → higher threshold (fewer cuts; yellow line moves toward the peak tops).
+   - **Down** → lower threshold (more cuts).
+4. A **yellow horizontal line** tracks the threshold across the map. The label above it shows `cut <value>  (N cuts)`.
+5. **Orange marks** show predicted cut loci on the contact diagonal and as ticks on the yellow line. These are a preview only — nothing is cut until you run Pixel Cut.
+6. When the threshold looks right:
+   - Main GUI → left-click **Pixel Cut** for a global cut, or
+   - Select sort area (`F`) → select a region → `C` to cut that selection.
+7. You can also nudge the same threshold with `Up` / `Down` in Select sort area mode, or type it in the Pixel Cut settings popup (right-click **Pixel Cut**).
+
+Scale reminder: threshold is **map-relative** `[0, 1]`; `1` is this map’s tallest cut-score peak.
+
+## Gamma (colour-map transfer)
+
+Hi-C colour intensity uses three control points: **Min**, **Mid**, **Max**.
+
+| Control | Default | Range (UI) | Notes |
+|---------|---------|------------|--------|
+| Gamma Min | `-5` | `[-5, 1]` | Negative Min expands dark detail. Older savestates with legacy `(0, 0.5, 1)` are migrated to Min `-5`. |
+| Gamma Mid | `0.5` | between Min and Max (Mid can go down to `-5`) | Primary day-to-day control; `Left` / `Right` adjust Mid. |
+| Gamma Max | `1` | `[0, 1]` | |
+
+In the main GUI:
+- **Gamma Mid** is always visible (slider + value).
+- **Gamma Min / Max** sit in a collapsed tree; expand to fine-tune.
+- **Default Gamma** restores Min `-5`, Mid `0.5`, Max `1`.
 
 ## User Profile
 
@@ -111,13 +181,18 @@ Click the `User Profile` button in main GUI.
 
 Set the `Meta tags`, `Background Color`, `Color Map`(HiC figure), `Extension settings` and the `Colour Selected Area`.
 
+### Extensions (graph tracks)
+Right-click a graph name under **Extensions** to edit that track:
+- **Plot Colour**: colour picker, plus **R / G / B** (0–255) and `#RRGGBB` hex (Enter to apply).
+- **Plot Height / Scale**, **Style** (`Line` or `Bar`), and **Line / Bar Width** (full-width slider plus typed value).
+
 
 # Saving
 Map state is automatically saved (`$XDG_CONFIG_DIR` or `~/.config` on Unix, and the `%APPDATA%` folder on Windows) while the app runs, and is loaded on map load.<br/>
-You can also manually save/load state via the UI.
+You can also manually save/load state via the UI. **Save State + AGP** writes that savestate and the AGP together.
 
 # AGP Output
-Map state can be output in [AGP](https://www.ncbi.nlm.nih.gov/assembly/agp/AGP_Specification/) format via the UI. Objects are first created according to the scaffolds defined in scaffolding mode, with remaining sequences output as singletons.<br/>
+Map state can be output in [AGP](https://www.ncbi.nlm.nih.gov/assembly/agp/AGP_Specification/) format via the UI (**Generate AGP**, or **Save State + AGP**). Objects are first created according to the scaffolds defined in scaffolding mode, with remaining sequences output as singletons.<br/>
 ## AGP Correction
 Note that object/part sizes will only be accurate up to the size of an individual map texel, and that any input sequences smaller than an individual texel will not be output.<br/>
 AGP files can be corrected by the included python script [AGPCorrect](https://github.com/wtsi-hpag/PretextView/blob/master/AGPCorrect), which requires access to the input sequences in (gzipped) FASTA format.
@@ -173,7 +248,7 @@ Application will be installed to the 'app' folder in the source directory.
 ```bash
 xattr -d com.apple.quarantine /path/to/the/downloaded/dmg/file
 ```
-to remove the **quarantine** and then unmount and re-mount the dmg file. And then try to open the `PretextViewAI.app`.
+to remove the **quarantine** and then unmount and re-mount the dmg file. And then try to open the versioned app (e.g. `PretextViewAI-1.1.0.app`).
 
 
 # Details of sorting algorithm
